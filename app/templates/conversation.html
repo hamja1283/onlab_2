@@ -1,0 +1,323 @@
+{% extends "base.html" %}
+{% block title %}Q&A – Jogi Dokumentumfeldolgozó{% endblock %}
+{% block main_class %}h-[calc(100vh-4rem)] flex flex-col p-0{% endblock %}
+
+{% block head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@13/marked.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<!-- Felső sáv -->
+<div class="flex items-center justify-between px-4 py-2 bg-base-100 border-b border-base-300">
+  <div class="flex items-center gap-3">
+    <a href="/cases/{{ conv.case_id }}" class="btn btn-ghost btn-xs">←</a>
+    <span class="font-medium text-sm">
+      Q&amp;A –
+      {% if conv.scope == 'document' %}Dokumentum szintű{% else %}Ügy szintű{% endif %}
+    </span>
+    {% if conv.scope == 'case' %}
+    <div class="tooltip tooltip-bottom" data-tip="Ügy szintű kérdésnél az összes dokumentum szövege elküldésre kerül az AI-nak.">
+      <span class="badge badge-warning badge-sm cursor-help">⚠ Magas tokenfelhasználás</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="flex items-center gap-4">
+    {% set pct = ((daily_requests / daily_request_limit) * 100) | int %}
+    {% if pct < 50 %}{% set bar_cls = "progress-success" %}
+    {% elif pct < 80 %}{% set bar_cls = "progress-warning" %}
+    {% else %}{% set bar_cls = "progress-error" %}{% endif %}
+    <div id="daily-usage-widget" class="flex items-center gap-2 text-xs text-base-content/60">
+      <span class="hidden sm:inline">Napi limit:</span>
+      <div class="tooltip tooltip-bottom" data-tip="{{ daily_requests }} / {{ daily_request_limit }} kérés{% if daily_tokens %} · {{ '{:,}'.format(daily_tokens) }} token{% endif %}">
+        <progress class="progress {{ bar_cls }} w-24 h-2" value="{{ daily_requests }}" max="{{ daily_request_limit }}"></progress>
+      </div>
+      <span class="font-mono tabular-nums">{{ daily_requests }}/{{ daily_request_limit }}</span>
+    </div>
+
+    <a href="/conversations/new?case_id={{ conv.case_id }}&scope={{ conv.scope }}{% if conv.document_id %}&document_id={{ conv.document_id }}{% endif %}"
+       class="btn btn-ghost btn-xs"
+       onclick="return confirm('Új beszélgetést indítasz? A jelenlegi elvész.')">
+      Új beszélgetés
+    </a>
+  </div>
+</div>
+
+<!-- Split-view -->
+<div class="flex flex-1 overflow-hidden" id="split-container">
+
+  <!-- Bal panel – chat -->
+  <div class="flex flex-col bg-base-100 border-r border-base-300" id="left-panel" style="width:45%">
+
+    <!-- Üzenetek -->
+    <div class="flex-1 overflow-y-auto p-4 space-y-4" id="chat-messages">
+      {% for msg in conv.messages %}
+        {% if msg.role == 'user' %}
+        <div class="flex justify-end">
+          <div class="bg-primary text-primary-content text-sm rounded-2xl rounded-br-sm px-4 py-2 max-w-[80%] break-words">{{ msg.content }}</div>
+        </div>
+        {% else %}
+        <div class="flex flex-col gap-1">
+          <div class="prose prose-sm max-w-none bg-base-200 text-base-content rounded-2xl rounded-bl-sm px-4 py-3 w-full markdown-content" data-markdown="{{ msg.content }}"></div>
+          {% if msg.sources %}
+          <div class="px-1">
+            <div class="text-xs text-base-content/50 mb-1">Forrás:</div>
+            <div class="flex flex-col gap-0.5">
+              {% for src in msg.sources %}
+              <button class="text-xs text-primary hover:bg-base-200 px-2 py-1 rounded text-left leading-snug"
+                      onclick="jumpToSource({{ src.document_id }}, {{ src.page_number }}, {{ src.x0 if src.x0 is not none else 'null' }}, {{ src.y0 if src.y0 is not none else 'null' }}, {{ src.x1 if src.x1 is not none else 'null' }}, {{ src.y1 if src.y1 is not none else 'null' }})">
+                ► {{ src.source_text[:80] }}{% if src.source_text|length > 80 %}…{% endif %} <span class="text-base-content/40">({{ src.page_number }}. o.)</span>
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+
+    <!-- Token figyelmeztetés + beviteli mező -->
+    <div class="p-4 border-t border-base-300 space-y-3">
+      <div class="flex items-center gap-1.5 text-xs text-base-content/50 px-1">
+        <span>Becsült / kérdés:</span>
+        <span class="font-mono font-medium text-base-content/70"><span id="token-estimate-value">~{{ "{:,}".format(token_estimate) }}</span> token</span>
+        {% if conv.scope == 'case' %}
+        <span class="text-warning">· ügy szintű (összes dokumentum)</span>
+        {% endif %}
+      </div>
+
+      <form
+        hx-post="/conversations/{{ conv.id }}/messages"
+        hx-target="#chat-messages"
+        hx-swap="beforeend"
+        hx-on::before-request="injectUserAndLoading(this)"
+        hx-on::after-request="afterMessageResponse(event)"
+        class="flex gap-2"
+      >
+        <input
+          type="text"
+          name="question"
+          placeholder="Írj kérdést a dokumentumokkal kapcsolatban..."
+          class="input input-bordered input-sm flex-1"
+          required
+        />
+        <button type="submit" class="btn btn-primary btn-sm">Küldés</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Drag resize -->
+  <div class="resizer" id="resizer"></div>
+
+  <!-- Jobb panel – dokumentum megjelenítő -->
+  <div class="flex-1 overflow-hidden bg-base-200 relative flex flex-col" id="right-panel">
+    <!-- Dokumentum tab-ok -->
+    <div class="flex gap-1 p-2 bg-base-100 border-b border-base-300 overflow-x-auto flex-shrink-0" id="doc-tabs">
+      {% for doc in docs %}
+      <button
+        class="tab tab-sm tab-bordered {% if loop.first %}tab-active{% endif %} text-xs whitespace-nowrap"
+        onclick="loadDoc({{ doc.id }}, 1)"
+        data-doc-id="{{ doc.id }}"
+        data-doc-type="{{ doc.doc_type }}"
+      >
+        {{ doc.filename }}
+      </button>
+      {% endfor %}
+    </div>
+
+    <!-- Tartalom (PDF / TXT) -->
+    <div class="flex-1 overflow-auto" id="doc-viewer"></div>
+
+    <div class="flex-shrink-0 flex justify-center gap-2 items-center bg-base-100 border-t border-base-300 px-4 py-2" id="page-nav">
+      <button class="btn btn-ghost btn-xs" onclick="changePage(-1)">‹</button>
+      <span class="text-xs" id="page-info">— / —</span>
+      <button class="btn btn-ghost btn-xs" onclick="changePage(1)">›</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const pdfjsLib = window['pdfjs-dist/build/pdf'];
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  marked.setOptions({ breaks: true });
+
+  function renderMarkdown(root) {
+    const els = (root || document).querySelectorAll('.markdown-content:not([data-rendered])');
+    els.forEach(el => {
+      el.innerHTML = marked.parse(el.dataset.markdown || '');
+      el.dataset.rendered = '1';
+    });
+  }
+
+  document.body.addEventListener('htmx:afterSwap', () => renderMarkdown());
+
+  let pdfDoc = null, currentPage = 1, scale = 1.5, currentDocId = null;
+
+  function _escapeHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  async function loadDoc(docId, page = 1) {
+    currentDocId = docId;
+    const tab = document.querySelector(`#doc-tabs button[data-doc-id="${docId}"]`);
+    const docType = tab ? tab.dataset.docType : 'pdf';
+
+    document.querySelectorAll('#doc-tabs button').forEach(btn => {
+      btn.classList.toggle('tab-active', parseInt(btn.dataset.docId) === docId);
+    });
+
+    const viewer = document.getElementById('doc-viewer');
+    const pageNav = document.getElementById('page-nav');
+
+    if (docType === 'txt') {
+      pdfDoc = null;
+      document.getElementById('page-info').textContent = '— / —';
+      pageNav.classList.add('hidden');
+      viewer.innerHTML = '<p class="text-center p-4 text-base-content/50 text-sm">Betöltés...</p>';
+      try {
+        const resp = await fetch(`/documents/${docId}/text`);
+        const data = await resp.json();
+        viewer.innerHTML = `<pre class="p-4 text-sm whitespace-pre-wrap font-mono text-base-content">${_escapeHtml(data.text || '(Üres dokumentum)')}</pre>`;
+      } catch(e) {
+        viewer.innerHTML = `<p class="text-error text-center p-4">Nem sikerült betölteni: ${e.message}</p>`;
+      }
+    } else {
+      pageNav.classList.remove('hidden');
+      viewer.innerHTML = `
+        <div class="relative mx-auto mt-2 inline-block" id="canvas-container">
+          <canvas id="pdf-canvas" class="block shadow-lg" style="background:white"></canvas>
+          <canvas id="highlight-canvas" class="absolute top-0 left-0 pointer-events-none"></canvas>
+        </div>`;
+      try {
+        pdfDoc = await pdfjsLib.getDocument(`/documents/${docId}/render`).promise;
+        await renderPage(page);
+      } catch(e) {
+        viewer.innerHTML = `<p class="text-error text-center mt-8 p-4">Nem tölthető be: ${e.message}</p>`;
+      }
+    }
+  }
+
+  async function renderPage(num) {
+    if (!pdfDoc) return;
+    const page = await pdfDoc.getPage(num);
+    const container = document.getElementById('doc-viewer');
+    const rawWidth = container.clientWidth || container.offsetWidth || 800;
+    const availWidth = Math.max(rawWidth - 32, 300);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const autoScale = Math.min(availWidth / baseViewport.width, 2.0);
+    scale = Math.max(autoScale, 0.1);
+
+    const viewport = page.getViewport({ scale });
+    const canvas = document.getElementById('pdf-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    canvas.style.width = viewport.width + 'px';
+    canvas.style.height = viewport.height + 'px';
+
+    const hCanvas = document.getElementById('highlight-canvas');
+    hCanvas.width = viewport.width;
+    hCanvas.height = viewport.height;
+    hCanvas.style.width = viewport.width + 'px';
+    hCanvas.style.height = viewport.height + 'px';
+
+    document.getElementById('canvas-container').style.width = viewport.width + 'px';
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    document.getElementById('page-info').textContent = `${num} / ${pdfDoc.numPages}`;
+    currentPage = num;
+  }
+
+  function changePage(delta) {
+    const next = currentPage + delta;
+    if (pdfDoc && next >= 1 && next <= pdfDoc.numPages) renderPage(next);
+  }
+
+  function drawHighlight(x0, y0, x1, y1) {
+    const hCanvas = document.getElementById('highlight-canvas');
+    if (!hCanvas) return;
+    const ctx = hCanvas.getContext('2d');
+    ctx.clearRect(0, 0, hCanvas.width, hCanvas.height);
+    if (x0 == null) return;
+    ctx.fillStyle = 'rgba(255, 220, 0, 0.45)';
+    ctx.fillRect(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+  }
+
+  async function jumpToSource(docId, page, x0, y0, x1, y1) {
+    if (docId !== currentDocId) {
+      await loadDoc(docId, page);
+    } else if (pdfDoc) {
+      await renderPage(page);
+    }
+    drawHighlight(x0, y0, x1, y1);
+  }
+
+  function scrollToBottom() {
+    const el = document.getElementById('chat-messages');
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function injectUserAndLoading(form) {
+    const input = form.querySelector('[name=question]');
+    const text = input.value.trim();
+    if (!text) return;
+    const messages = document.getElementById('chat-messages');
+
+    const userDiv = document.createElement('div');
+    userDiv.className = 'flex justify-end';
+    userDiv.innerHTML = `<div class="bg-primary text-primary-content text-sm rounded-2xl rounded-br-sm px-4 py-2 max-w-[80%] break-words">${_escapeHtml(text)}</div>`;
+    messages.appendChild(userDiv);
+
+    const loadingDiv = document.createElement('div');
+    loadingDiv.id = 'loading-bubble';
+    loadingDiv.className = 'flex flex-col gap-1';
+    loadingDiv.innerHTML = `<div class="bg-base-200 text-sm rounded-2xl rounded-bl-sm px-4 py-3 w-fit"><span class="loading loading-dots loading-sm opacity-60"></span></div>`;
+    messages.appendChild(loadingDiv);
+
+    input.value = '';
+    scrollToBottom();
+  }
+
+  function afterMessageResponse(event) {
+    const loading = document.getElementById('loading-bubble');
+    if (event.detail.failed) {
+      const status = event.detail.xhr.status;
+      const msg = status === 429
+        ? 'Túl gyors kérdezés – várj néhány másodpercet, majd próbáld újra.'
+        : `Hiba történt (${status}) – próbáld újra.`;
+      if (loading) loading.outerHTML = `<div class="flex flex-col gap-1"><div class="bg-error/10 text-error text-sm rounded-2xl rounded-bl-sm px-4 py-3 w-fit">${msg}</div></div>`;
+    } else {
+      if (loading) loading.remove();
+    }
+    scrollToBottom();
+  }
+
+  // Drag resize
+  const resizer = document.getElementById('resizer');
+  const left = document.getElementById('left-panel');
+  const container = document.getElementById('split-container');
+  let dragging = false;
+  resizer.addEventListener('mousedown', () => dragging = true);
+  document.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const rect = container.getBoundingClientRect();
+    const pct = ((e.clientX - rect.left) / rect.width) * 100;
+    if (pct > 35 && pct < 65) left.style.width = pct + '%';
+  });
+  document.addEventListener('mouseup', () => dragging = false);
+
+  // Első dokumentum betöltése automatikusan
+  const firstTab = document.querySelector('#doc-tabs button[data-doc-id]');
+  if (firstTab) requestAnimationFrame(() => loadDoc(parseInt(firstTab.dataset.docId), 1));
+
+  renderMarkdown();
+  scrollToBottom();
+</script>
+{% endblock %}

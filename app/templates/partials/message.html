@@ -1,0 +1,36 @@
+{# HTMX partial – csak az assistant válasz; user message JS-ből kerül be.
+   hx-swap="outerHTML" a #loading-bubble-t cseréli le. #}
+
+{# Asszisztens válasz #}
+<div class="flex flex-col gap-1">
+  <div class="prose prose-sm max-w-none bg-base-200 text-base-content rounded-2xl rounded-bl-sm px-4 py-3 w-full markdown-content" data-markdown="{{ msg.content if msg.content else '' }}"></div>
+  {% if msg.sources %}
+  <div class="px-1">
+    <div class="text-xs text-base-content/50 mb-1">Forrás:</div>
+    <div class="flex flex-col gap-0.5">
+      {% for src in msg.sources %}
+      <button class="text-xs text-primary hover:bg-base-200 px-2 py-1 rounded text-left leading-snug"
+              onclick="jumpToSource({{ src.document_id }}, {{ src.page_number }}, {{ src.x0 if src.x0 is not none else 'null' }}, {{ src.y0 if src.y0 is not none else 'null' }}, {{ src.x1 if src.x1 is not none else 'null' }}, {{ src.y1 if src.y1 is not none else 'null' }})">
+        ► {{ src.source_text[:80] }}{% if src.source_text|length > 80 %}…{% endif %} <span class="opacity-50">({{ src.page_number }}. o.)</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{# Token becslés frissítése OOB swap-pel #}
+<span id="token-estimate-value" hx-swap-oob="true">~{{ "{:,}".format(token_estimate) }}</span>
+
+{# Napi usage widget frissítése OOB swap-pel #}
+{% set pct = ((daily_requests / daily_request_limit) * 100) | int %}
+{% if pct < 50 %}{% set bar_cls = "progress-success" %}
+{% elif pct < 80 %}{% set bar_cls = "progress-warning" %}
+{% else %}{% set bar_cls = "progress-error" %}{% endif %}
+<div id="daily-usage-widget" hx-swap-oob="true" class="flex items-center gap-2 text-xs text-base-content/60">
+  <span class="hidden sm:inline">Napi limit:</span>
+  <div class="tooltip tooltip-bottom" data-tip="{{ daily_requests }} / {{ daily_request_limit }} kérés{% if daily_tokens %} · {{ '{:,}'.format(daily_tokens) }} token{% endif %}">
+    <progress class="progress {{ bar_cls }} w-24 h-2" value="{{ daily_requests }}" max="{{ daily_request_limit }}"></progress>
+  </div>
+  <span class="font-mono tabular-nums">{{ daily_requests }}/{{ daily_request_limit }}</span>
+</div>

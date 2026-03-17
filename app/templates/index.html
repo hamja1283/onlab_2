@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Ügyek – Jogi Dokumentumfeldolgozó{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-2xl font-bold">Ügyek</h1>
+  <input
+    type="text"
+    placeholder="Keresés ügynév alapján..."
+    class="input input-bordered input-sm w-64"
+    oninput="filterCases(this.value)"
+  />
+</div>
+
+<div id="cases-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+  {% for case in cases %}
+  <a href="/cases/{{ case.id }}" class="card bg-base-100 shadow hover:shadow-md transition-shadow border border-base-300 case-card" data-name="{{ case.name | lower }}">
+    <div class="card-body p-5">
+      <h2 class="card-title text-base">{{ case.name }}</h2>
+      <div class="flex gap-2 mt-2 flex-wrap">
+        {% set total = case.documents | length %}
+        {% set done = case.documents | selectattr("status", "equalto", "done") | list | length %}
+        {% set errors = case.documents | selectattr("status", "equalto", "error") | list | length %}
+        <span class="badge badge-ghost badge-sm">{{ total }} dokumentum</span>
+        {% if done > 0 %}<span class="badge badge-success badge-sm">{{ done }} kész</span>{% endif %}
+        {% if errors > 0 %}<span class="badge badge-error badge-sm">{{ errors }} hiba</span>{% endif %}
+      </div>
+      <p class="text-xs text-base-content/50 mt-2">
+        Utolsó módosítás: {{ case.updated_at.strftime('%Y.%m.%d') if case.updated_at else '—' }}
+      </p>
+    </div>
+  </a>
+  {% else %}
+  <div class="col-span-3 text-center py-16 text-base-content/40">
+    <p class="text-lg">Még nincsenek ügyek.</p>
+    <p class="text-sm mt-1">Hozz létre almappákat a <code>documents/</code> könyvtárban.</p>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function filterCases(query) {
+    query = query.toLowerCase();
+    document.querySelectorAll('.case-card').forEach(card => {
+      card.style.display = card.dataset.name.includes(query) ? '' : 'none';
+    });
+  }
+</script>
+{% endblock %}

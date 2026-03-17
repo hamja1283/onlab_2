@@ -1,0 +1,49 @@
+{% if case.documents %}
+<ul class="space-y-2">
+  {% for doc in case.documents | sort(attribute='relative_path') %}
+  <li class="flex items-center justify-between p-3 rounded-lg hover:bg-base-200 transition-colors">
+    <div class="flex items-center gap-3">
+      {% if doc.status == 'done' %}
+        <span class="badge badge-success badge-sm">✓</span>
+      {% elif doc.status == 'processing' %}
+        <span class="badge badge-warning badge-sm animate-pulse">⟳</span>
+      {% elif doc.status == 'error' %}
+        <span class="badge badge-error badge-sm" title="{{ doc.error_message }}">✗</span>
+      {% else %}
+        <span class="badge badge-ghost badge-sm">—</span>
+      {% endif %}
+
+      <div>
+        <a href="/documents/{{ doc.id }}" class="font-medium hover:underline text-sm">
+          {{ doc.relative_path }}
+        </a>
+        {% if doc.ocr_low_quality %}
+          <span class="badge badge-warning badge-xs ml-2">gyenge OCR</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      {% if doc.status == 'error' %}
+        <button
+          class="btn btn-error btn-xs"
+          hx-post="/documents/{{ doc.id }}/retry"
+          hx-target="closest li"
+          hx-swap="outerHTML"
+        >
+          Újrapróbálás
+        </button>
+      {% endif %}
+      {% if doc.status == 'done' %}
+        <a href="/conversations/new?case_id={{ doc.case_id }}&document_id={{ doc.id }}&scope=document"
+           class="btn btn-ghost btn-xs">Q&amp;A</a>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-base-content/50 text-sm text-center py-8">
+  Nincsenek dokumentumok. Tegyél fájlokat az ügy mappájába, majd kattints a Frissítés gombra.
+</p>
+{% endif %}

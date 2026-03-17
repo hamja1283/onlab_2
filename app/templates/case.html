@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ case.name }} – Jogi Dokumentumfeldolgozó{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <div class="flex items-center gap-3">
+    <a href="/" class="btn btn-ghost btn-sm">←</a>
+    <h1 class="text-2xl font-bold">{{ case.name }}</h1>
+  </div>
+  <div class="flex gap-2">
+    <button
+      id="refresh-btn"
+      class="btn btn-primary btn-sm"
+      hx-post="/cases/{{ case.id }}/refresh"
+      hx-target="#refresh-status"
+      hx-swap="innerHTML"
+      hx-on::after-request="startPolling()"
+    >
+      Frissítés
+    </button>
+    <a href="/conversations/new?case_id={{ case.id }}&scope=case" class="btn btn-outline btn-sm">
+      Q&amp;A – Ügy szintű
+    </a>
+    <a href="/cases/{{ case.id }}/export" class="btn btn-ghost btn-sm">Export</a>
+  </div>
+</div>
+
+<!-- Frissítés státusz -->
+<div id="refresh-status" class="mb-4"></div>
+
+<!-- Dokumentumfa -->
+<div id="doc-list" class="card bg-base-100 border border-base-300 shadow">
+  <div class="card-body p-4">
+    {% include "partials/doc_list.html" %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let pollInterval = null;
+
+  function startPolling() {
+    // Frissítés gomb letiltása
+    const btn = document.getElementById('refresh-btn');
+    btn.disabled = true;
+    btn.textContent = 'Feldolgozás...';
+
+    pollInterval = setInterval(async () => {
+      const resp = await fetch('/cases/{{ case.id }}/refresh/status');
+      const data = await resp.json();
+      const active = data.processing + data.pending;
+
+      // Státusz szöveg frissítése
+      document.getElementById('refresh-status').innerHTML =
+        `<div class="alert alert-info py-2 text-xs">
+          Feldolgozás: ${data.done} kész, ${active} folyamatban, ${data.error} hiba
+        </div>`;
+
+      if (active === 0) {
+        clearInterval(pollInterval);
+        // Dokumentumlista frissítése
+        const listResp = await fetch('/cases/{{ case.id }}/doclist');
+        const html = await listResp.text();
+        document.getElementById('doc-list').querySelector('.card-body').innerHTML = html;
+
+        btn.disabled = false;
+        btn.textContent = 'Frissítés';
+        document.getElementById('refresh-status').innerHTML =
+          `<div class="alert alert-success py-2 text-xs">
+            Feldolgozás kész: ${data.done} dokumentum, ${data.error} hiba
+          </div>`;
+      }
+    }, 2000);
+  }
+</script>
+{% endblock %}

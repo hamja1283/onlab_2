@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.filename }} – Jogi Dokumentumfeldolgozó{% endblock %}
+{% block main_class %}h-[calc(100vh-4rem)] flex flex-col p-0{% endblock %}
+
+{% block head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  #canvas-container { display: block; }
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- Felső sáv -->
+<div class="flex items-center justify-between px-4 py-2 bg-base-100 border-b border-base-300 flex-shrink-0">
+  <div class="flex items-center gap-3">
+    <a href="/cases/{{ doc.case_id }}" class="btn btn-ghost btn-xs">←</a>
+    <span class="font-medium text-sm truncate max-w-md">{{ doc.filename }}</span>
+    {% if doc.ocr_low_quality %}
+      <div class="tooltip" data-tip="Rossz minőségű szkennelés – az adatok megbízhatósága alacsony">
+        <span class="badge badge-warning badge-sm">⚠ Gyenge OCR</span>
+      </div>
+    {% endif %}
+    <!-- Feldolgozás állapota -->
+    {% if doc.status == 'processing' or doc.status == 'pending' %}
+      <span class="badge badge-warning badge-sm animate-pulse">⟳ Feldolgozás...</span>
+    {% elif doc.status == 'error' %}
+      <div class="tooltip" data-tip="{{ doc.error_message }}">
+        <span class="badge badge-error badge-sm">✗ Hiba</span>
+      </div>
+    {% endif %}
+  </div>
+  <div class="flex gap-2 flex-shrink-0">
+    {% if doc.status == 'done' %}
+    <label class="flex items-center gap-2 cursor-pointer">
+      <span class="text-xs">Szerkesztés</span>
+      <input type="checkbox" class="toggle toggle-primary toggle-sm" id="edit-toggle" />
+    </label>
+    {% endif %}
+    {% if doc.status == 'error' %}
+    <button
+      class="btn btn-error btn-xs"
+      hx-post="/documents/{{ doc.id }}/retry"
+      hx-on::after-request="window.location.reload()"
+    >
+      Újrapróbálás
+    </button>
+    {% endif %}
+    <a href="/conversations/new?case_id={{ doc.case_id }}&document_id={{ doc.id }}&scope=document"
+       class="btn btn-outline btn-xs">Q&amp;A</a>
+    <a href="/documents/{{ doc.id }}/export" class="btn btn-ghost btn-xs">Export</a>
+  </div>
+</div>
+
+{% if doc.status == 'pending' or doc.status == 'processing' %}
+<!-- Feldolgozás folyamatban -->
+<div class="flex-1 flex items-center justify-center">
+  <div class="text-center space-y-4">
+    <span class="loading loading-spinner loading-lg text-primary"></span>
+    <p class="text-base-content/60">Dokumentum feldolgozása folyamatban...</p>
+    <p class="text-xs text-base-content/40" id="poll-status">Várakozás...</p>
+  </div>
+</div>
+
+{% elif doc.status == 'error' %}
+<!-- Hiba -->
+<div class="flex-1 flex items-center justify-center">
+  <div class="alert alert-error max-w-lg">
+    <div>
+      <p class="font-semibold">Feldolgozási hiba</p>
+      <p class="text-sm mt-1">{{ doc.error_message or 'Ismeretlen hiba' }}</p>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<!-- Split-view – csak ha done -->
+<div class="flex flex-1 overflow-hidden" id="split-container">
+
+  <!-- Bal panel – kinyert adatok -->
+  <div class="overflow-y-auto bg-base-100 border-r border-base-300 p-4 space-y-3 flex-shrink-0" id="left-panel" style="width:40%">
+    {% if categories %}
+      {% for category, fields in categories.items() %}
+      <div class="collapse collapse-arrow border border-base-300 rounded-lg bg-base-100">
+        <input type="checkbox" checked />
+        <div class="collapse-title font-medium text-sm py-2 px-3 min-h-0">{{ category }}</div>
+        <div class="collapse-content px-3 pb-3 space-y-2">
+          {% for field in fields %}
+          <div class="group flex items-start justify-between gap-2 py-1 px-2 rounded hover:bg-base-200 cursor-pointer"
+               onclick="highlightField({{ field.id }})">
+            <div class="flex-1 min-w-0">
+              <p class="text-xs text-base-content/60">{{ field.field_label }}</p>
+
+              <div class="view-mode">
+                {% if field.field_value %}
+                  <p class="text-sm font-medium break-words {% if field.is_manual %}bg-blue-500/10 px-1 rounded{% endif %}">
+                    {{ field.field_value }}
+                  </p>
+                {% else %}
+                  <p class="text-sm text-base-content/30">—</p>
+                {% endif %}
+              </div>
+
+              <div class="edit-mode hidden">
+                <input
+                  type="text"
+                  name="value"
+                  value="{{ field.field_value or '' }}"
+                  class="input input-bordered input-xs w-full {% if field.is_manual %}bg-blue-500/10{% endif %}"
+                  hx-patch="/documents/{{ doc.id }}/fields/{{ field.id }}"
+                  hx-trigger="keyup changed delay:600ms"
+                  hx-include="[name='value']"
+                  hx-target="#save-feedback"
+                  hx-swap="innerHTML"
+                />
+              </div>
+
+              {% if field.is_valid == false %}
+                <p class="text-xs text-error mt-0.5">✗ {{ field.validation_msg }}</p>
+              {% elif field.is_valid == true %}
+                <p class="text-xs text-success mt-0.5">✓</p>
+              {% endif %}
+              {% if field.ocr_uncertain %}
+                <p class="text-xs text-warning mt-0.5">⚠ OCR bizonytalan</p>
+              {% endif %}
+            </div>
+
+            {% if field.field_value %}
+            <button
+              class="btn btn-ghost btn-xs opacity-0 group-hover:opacity-100 mt-1"
+              onclick="event.stopPropagation(); copyText('{{ field.field_value | replace("'", "\\'") }}', this)"
+              title="Másolás"
+            >⎘</button>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p class="text-base-content/40 text-sm text-center py-8">Nincsenek kinyert adatok.</p>
+    {% endif %}
+  </div>
+
+  <!-- Drag resize -->
+  <div class="resizer flex-shrink-0" id="resizer"></div>
+
+  <!-- Jobb panel -->
+  <div class="flex-1 overflow-hidden bg-base-200 flex flex-col min-w-0" id="right-panel">
+    {% if doc.doc_type == 'txt' %}
+    <!-- TXT megjelenítő -->
+    <div class="flex-1 overflow-auto p-4" id="txt-viewer">
+      <pre id="txt-content" class="text-sm whitespace-pre-wrap font-mono text-base-content">Betöltés...</pre>
+    </div>
+    {% else %}
+    <!-- PDF.js megjelenítő -->
+    <div class="flex-1 overflow-auto" id="pdf-scroll">
+      <div class="relative mx-auto mt-2 inline-block" id="canvas-container">
+        <canvas id="pdf-canvas" class="block shadow-lg" style="background:white"></canvas>
+        <canvas id="highlight-canvas" class="absolute top-0 left-0 pointer-events-none"></canvas>
+      </div>
+    </div>
+    <div class="flex-shrink-0 flex justify-center gap-3 items-center bg-base-100 border-t border-base-300 px-4 py-2">
+      <button class="btn btn-ghost btn-xs" onclick="changePage(-1)">‹</button>
+      <span class="text-xs" id="page-info">— / —</span>
+      <button class="btn btn-ghost btn-xs" onclick="changePage(1)">›</button>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<!-- Mentés visszajelzés -->
+<div id="save-feedback" class="toast toast-end pointer-events-none"></div>
+{% endblock %}
+
+{% block scripts %}
+{% if doc.status == 'pending' or doc.status == 'processing' %}
+<script>
+  // Polling amíg kész nem lesz
+  const poll = setInterval(async () => {
+    const r = await fetch('/documents/{{ doc.id }}/status');
+    const d = await r.json();
+    document.getElementById('poll-status').textContent = 'Státusz: ' + d.status;
+    if (d.status === 'done' || d.status === 'error') {
+      clearInterval(poll);
+      window.location.reload();
+    }
+  }, 2000);
+</script>
+
+{% elif doc.status == 'done' %}
+<script>
+{% if doc.doc_type == 'txt' %}
+  // TXT megjelenítő
+  fetch('/documents/{{ doc.id }}/text')
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('txt-content').textContent = data.text || '(Üres dokumentum)';
+    })
+    .catch(() => {
+      document.getElementById('txt-content').textContent = 'Nem sikerült betölteni a szöveget.';
+    });
+
+  function highlightField() {}  // TXT-nél nincs highlight
+
+{% else %}
+  const pdfjsLib = window['pdfjs-dist/build/pdf'];
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  let pdfDoc = null, currentPage = 1, scale = 1.5;
+  let pendingHighlight = null;
+
+  async function loadPDF() {
+    try {
+      pdfDoc = await pdfjsLib.getDocument('/documents/{{ doc.id }}/render').promise;
+      await renderPage(1);
+    } catch(e) {
+      console.error('PDF betöltési hiba:', e);
+      document.getElementById('pdf-scroll').innerHTML =
+        '<p class="text-error text-center mt-8">PDF nem tölthető be: ' + e.message + '</p>';
+    }
+  }
+
+  async function renderPage(num) {
+    if (!pdfDoc) return;
+    currentPage = num;
+    const page = await pdfDoc.getPage(num);
+    const container = document.getElementById('pdf-scroll');
+    const rawWidth = container.clientWidth || container.offsetWidth || 800;
+    const availWidth = Math.max(rawWidth - 32, 300);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const autoScale = Math.min(availWidth / baseViewport.width, 2.0);
+    scale = Math.max(autoScale, 0.1);
+
+    const viewport = page.getViewport({ scale });
+    const canvas = document.getElementById('pdf-canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    canvas.style.width = viewport.width + 'px';
+    canvas.style.height = viewport.height + 'px';
+
+    // Highlight canvas igazítás
+    const hCanvas = document.getElementById('highlight-canvas');
+    hCanvas.width = viewport.width;
+    hCanvas.height = viewport.height;
+    hCanvas.style.width = viewport.width + 'px';
+    hCanvas.style.height = viewport.height + 'px';
+
+    // Canvas container méret igazítás
+    const canvasContainer = document.getElementById('canvas-container');
+    canvasContainer.style.width = viewport.width + 'px';
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    document.getElementById('page-info').textContent = `${num} / ${pdfDoc.numPages}`;
+
+    if (pendingHighlight && pendingHighlight.page === num) {
+      drawHighlight(pendingHighlight);
+      pendingHighlight = null;
+    }
+  }
+
+  function changePage(delta) {
+    const next = currentPage + delta;
+    if (pdfDoc && next >= 1 && next <= pdfDoc.numPages) renderPage(next);
+  }
+
+  function drawHighlight(loc) {
+    const hCanvas = document.getElementById('highlight-canvas');
+    const ctx = hCanvas.getContext('2d');
+    ctx.clearRect(0, 0, hCanvas.width, hCanvas.height);
+    if (!loc) return;
+    ctx.fillStyle = 'rgba(255, 220, 0, 0.5)';
+    ctx.fillRect(loc.x0 * scale, loc.y0 * scale, (loc.x1 - loc.x0) * scale, (loc.y1 - loc.y0) * scale);
+  }
+
+  async function highlightField(fieldId) {
+    const resp = await fetch(`/documents/{{ doc.id }}/fields/${fieldId}/locations`);
+    const locs = await resp.json();
+    if (!locs.length) return;
+    const loc = locs[0];
+    if (loc.page !== currentPage) {
+      pendingHighlight = loc;
+      await renderPage(loc.page);
+    } else {
+      drawHighlight(loc);
+    }
+  }
+
+  window.addEventListener('resize', () => { if (pdfDoc) renderPage(currentPage); });
+  requestAnimationFrame(() => loadPDF());
+{% endif %}{# end doc_type != txt #}
+
+  function copyText(text, btn) {
+    navigator.clipboard.writeText(text);
+    const orig = btn.textContent;
+    btn.textContent = '✓';
+    setTimeout(() => btn.textContent = orig, 1500);
+  }
+
+  // Szerkesztői mód
+  const editToggle = document.getElementById('edit-toggle');
+  if (editToggle) {
+    editToggle.addEventListener('change', (e) => {
+      document.querySelectorAll('.view-mode').forEach(el => el.classList.toggle('hidden', e.target.checked));
+      document.querySelectorAll('.edit-mode').forEach(el => el.classList.toggle('hidden', !e.target.checked));
+    });
+  }
+
+  // Drag resize
+  const resizer = document.getElementById('resizer');
+  const left = document.getElementById('left-panel');
+  const container = document.getElementById('split-container');
+  let dragging = false;
+  resizer.addEventListener('mousedown', () => dragging = true);
+  document.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const rect = container.getBoundingClientRect();
+    const pct = ((e.clientX - rect.left) / rect.width) * 100;
+    if (pct > 15 && pct < 85) left.style.width = pct + '%';
+  });
+  document.addEventListener('mouseup', () => dragging = false);
+</script>
+{% endif %}
+{% endblock %}

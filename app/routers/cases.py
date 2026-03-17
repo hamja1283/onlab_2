@@ -1,0 +1,92 @@
+import os
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import SessionLocal, get_db
+from app.models.case import Case
+from app.models.document import Document
+from app.services.document_service import process_document, refresh_case
+
+router = APIRouter()
+templates = Jinja2Templates(directory="app/templates")
+settings = get_settings()
+
+
+def _process_documents_task(doc_ids: list[int]) -> None:
+    """Soros feldolgozás – köztük 5 mp késleltetés a Gemini rate limit elkerüléséhez."""
+    for i, doc_id in enumerate(doc_ids):
+        if i > 0:
+            time.sleep(5)
+        db = SessionLocal()
+        try:
+            doc = db.get(Document, doc_id)
+            if doc:
+                process_document(doc, db)
+        finally:
+            db.close()
+
+
+def _sync_cases(db: Session) -> None:
+    docs_path = settings.documents_path
+    if not os.path.isdir(docs_path):
+        return
+    existing = {c.name: c for c in db.query(Case).all()}
+    for name in os.listdir(docs_path):
+        full = Path(os.path.join(docs_path, name)).as_posix()
+        if os.path.isdir(full) and name not in existing:
+            db.add(Case(name=name, path=full))
+    db.commit()
+
+
+@router.get("/", response_class=HTMLResponse)
+def index(request: Request, db: Session = Depends(get_db)):
+    _sync_cases(db)
+    cases = db.query(Case).order_by(Case.name).all()
+    return templates.TemplateResponse("index.html", {"request": request, "cases": cases})
+
+
+@router.get("/cases/{case_id}", response_class=HTMLResponse)
+def case_detail(case_id: int, request: Request, db: Session = Depends(get_db)):
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=404)
+    return templates.TemplateResponse("case.html", {"request": request, "case": case})
+
+
+@router.post("/cases/{case_id}/refresh")
+def refresh(case_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=404)
+    summary = refresh_case(case, db)
+    pending_ids = [d.id for d in case.documents if d.status == "pending"]
+    if pending_ids:
+        background.add_task(_process_documents_task, pending_ids)
+    return {"summary": summary, "queued": len(pending_ids)}
+
+
+@router.get("/cases/{case_id}/doclist", response_class=HTMLResponse)
+def case_doclist(case_id: int, request: Request, db: Session = Depends(get_db)):
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=404)
+    return templates.TemplateResponse(
+        "partials/doc_list.html", {"request": request, "case": case}
+    )
+
+
+@router.get("/cases/{case_id}/refresh/status")
+def refresh_status(case_id: int, db: Session = Depends(get_db)):
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=404)
+    counts: dict[str, int] = {"done": 0, "processing": 0, "pending": 0, "error": 0}
+    for doc in case.documents:
+        counts[doc.status] = counts.get(doc.status, 0) + 1
+    return counts

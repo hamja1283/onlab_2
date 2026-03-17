@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - ./documents:/app/documents
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - DOCUMENTS_PATH=/app/documents
+      - DATABASE_PATH=/app/data/onlab.db
+      - DATA_PATH=/app/data
