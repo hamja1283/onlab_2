@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}Dokumentum szerkesztő – Jogi Dokumentumfeldolgozó{% endblock %}
+{% block main_class %}h-[calc(100vh-4rem)] flex flex-col p-0{% endblock %}
+
+{% block content %}
+<!-- Felső sáv -->
+<div class="flex items-center justify-between px-4 py-2 bg-base-100 border-b border-base-300 flex-shrink-0">
+  <div class="flex items-center gap-3">
+    <a href="/cases/{{ gen_doc.case_id }}" class="btn btn-ghost btn-xs">←</a>
+    <span class="font-medium text-sm">{{ gen_doc.template.display_name }}</span>
+    <span class="badge badge-sm {% if gen_doc.status == 'approved' %}badge-success{% elif gen_doc.status == 'generating' %}badge-warning{% elif gen_doc.status == 'error' %}badge-error{% else %}badge-ghost{% endif %}">
+      {% if gen_doc.status == 'generating' %}Generálás...
+      {% elif gen_doc.status == 'draft' %}Vázlat
+      {% elif gen_doc.status == 'approved' %}Jóváhagyva
+      {% elif gen_doc.status == 'error' %}Hiba
+      {% else %}{{ gen_doc.status }}{% endif %}
+    </span>
+  </div>
+  <div class="flex items-center gap-2">
+    {% if gen_doc.versions %}
+    <select id="version-select" class="select select-bordered select-xs" onchange="loadVersion(this.value)">
+      {% for ver in gen_doc.versions %}
+      <option value="{{ ver.id }}" {% if loop.last %}selected{% endif %}>{{ ver.version_number }}. verzió</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+    <button
+      id="approve-btn"
+      class="btn btn-success btn-xs {% if gen_doc.status not in ['draft'] %}hidden{% endif %}"
+      onclick="approveDoc()"
+    >Jóváhagyás</button>
+    <a
+      id="download-btn"
+      href="/generators/{{ gen_doc.id }}/download"
+      class="btn btn-primary btn-xs {% if gen_doc.status != 'approved' %}hidden{% endif %}"
+    >DOCX letöltés</a>
+  </div>
+</div>
+
+<!-- Split-view -->
+<div class="flex flex-1 overflow-hidden" id="split-container">
+
+  <!-- Bal panel – chat -->
+  <div class="flex flex-col bg-base-100 border-r border-base-300" id="left-panel" style="width:40%">
+
+    <!-- Figyelmeztetések -->
+    {% if warnings %}
+    <div class="alert alert-warning py-2 px-4 text-xs rounded-none border-b border-base-300 flex-shrink-0">
+      <div>
+        <strong>Figyelmeztetések:</strong>
+        <ul class="mt-1 space-y-1">
+          {% for w in warnings %}
+          <li>• {{ w }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Generálás spinner -->
+    <div id="generating-indicator" class="{% if gen_doc.status != 'generating' %}hidden{% endif %} flex-shrink-0 p-4 border-b border-base-300">
+      <div class="flex items-center gap-3">
+        <span class="loading loading-spinner loading-sm text-primary"></span>
+        <span class="text-sm">Dokumentum generálása folyamatban...</span>
+      </div>
+    </div>
+
+    <!-- Üzenetek -->
+    <div class="flex-1 overflow-y-auto p-4 space-y-4" id="chat-messages">
+      {% for msg in gen_doc.messages %}
+        {% if msg.role == 'user' %}
+        <div class="flex justify-end">
+          <div class="bg-primary text-primary-content text-sm rounded-2xl rounded-br-sm px-4 py-2 max-w-[85%] break-words">{{ msg.content }}</div>
+        </div>
+        {% else %}
+        <div class="flex justify-start">
+          <div class="bg-base-200 text-base-content text-sm rounded-2xl rounded-bl-sm px-4 py-2 max-w-[85%] break-words">{{ msg.content }}</div>
+        </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+
+    <!-- Beviteli mező -->
+    <div class="p-4 border-t border-base-300 flex-shrink-0">
+      <form id="comment-form" class="flex gap-2" onsubmit="sendComment(event)">
+        <input
+          type="text"
+          id="comment-input"
+          placeholder="Módosítási kérés (pl. rövidítsd meg a tényállást)..."
+          class="input input-bordered input-sm flex-1"
+          {% if gen_doc.status == 'generating' %}disabled{% endif %}
+        />
+        <button type="submit" class="btn btn-primary btn-sm" {% if gen_doc.status == 'generating' %}disabled{% endif %}>Küldés</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Drag resize -->
+  <div id="resizer" style="width:4px;cursor:col-resize;background:#e5e7eb;flex-shrink:0;"></div>
+
+  <!-- Jobb panel – HTML preview -->
+  <div class="flex-1 overflow-y-auto bg-white dark:bg-base-100 p-6" id="right-panel">
+    <div id="doc-preview" class="prose prose-sm max-w-none dark:prose-invert">
+      {% if latest_version %}
+        {{ latest_version.content | safe }}
+      {% elif gen_doc.status == 'generating' %}
+        <div class="flex items-center justify-center h-full text-base-content/40">
+          <div class="text-center">
+            <span class="loading loading-spinner loading-lg"></span>
+            <p class="mt-4">Dokumentum generálása...</p>
+          </div>
+        </div>
+      {% elif gen_doc.status == 'error' %}
+        <div class="alert alert-error">
+          <strong>Hiba:</strong> {{ gen_doc.error_message }}
+        </div>
+      {% else %}
+        <p class="text-base-content/40">A dokumentum itt fog megjelenni...</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const GEN_ID = {{ gen_doc.id }};
+let pollTimer = null;
+let currentStatus = "{{ gen_doc.status }}";
+
+if (currentStatus === 'generating') {
+  startPolling();
+}
+
+function startPolling() {
+  pollTimer = setInterval(async () => {
+    try {
+      const resp = await fetch(`/generators/${GEN_ID}/status`);
+      const data = await resp.json();
+
+      if (data.status !== 'generating') {
+        clearInterval(pollTimer);
+        currentStatus = data.status;
+        document.getElementById('generating-indicator').classList.add('hidden');
+        document.getElementById('comment-input').disabled = false;
+        document.querySelector('#comment-form button').disabled = false;
+
+        updateStatusBadge(data.status);
+
+        if (data.status === 'draft' || data.status === 'approved') {
+          window.location.reload();
+        } else if (data.status === 'error') {
+          document.getElementById('doc-preview').innerHTML =
+            `<div class="alert alert-error"><strong>Hiba:</strong> ${data.error_message || 'Ismeretlen hiba'}</div>`;
+        }
+      }
+    } catch (e) {
+      console.error('Polling hiba:', e);
+    }
+  }, 2000);
+}
+
+function updateStatusBadge(status) {
+  const badge = document.querySelector('.badge');
+  badge.className = 'badge badge-sm ' + (
+    status === 'approved' ? 'badge-success' :
+    status === 'error' ? 'badge-error' :
+    status === 'generating' ? 'badge-warning' : 'badge-ghost'
+  );
+  const labels = { approved: 'Jóváhagyva', draft: 'Vázlat', error: 'Hiba', generating: 'Generálás...' };
+  badge.textContent = labels[status] || status;
+}
+
+async function loadVersion(verId) {
+  const resp = await fetch(`/generators/${GEN_ID}/versions/${verId}`);
+  document.getElementById('doc-preview').innerHTML = await resp.text();
+}
+
+async function sendComment(e) {
+  e.preventDefault();
+  const input = document.getElementById('comment-input');
+  const comment = input.value.trim();
+  if (!comment) return;
+
+  input.disabled = true;
+  e.target.querySelector('button').disabled = true;
+
+  const chatMessages = document.getElementById('chat-messages');
+  const loadingId = 'loading-' + Date.now();
+  chatMessages.insertAdjacentHTML('beforeend', `
+    <div class="flex justify-end">
+      <div class="bg-primary text-primary-content text-sm rounded-2xl rounded-br-sm px-4 py-2 max-w-[85%] break-words">${comment}</div>
+    </div>
+    <div class="flex justify-start" id="${loadingId}">
+      <div class="bg-base-200 text-base-content text-sm rounded-2xl rounded-bl-sm px-4 py-2">
+        <span class="loading loading-dots loading-xs"></span>
+      </div>
+    </div>
+  `);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+
+  const formData = new FormData();
+  formData.append('comment', comment);
+
+  try {
+    const resp = await fetch(`/generators/${GEN_ID}/messages`, {
+      method: 'POST',
+      body: formData,
+    });
+    const html = await resp.text();
+    document.getElementById(loadingId).remove();
+    chatMessages.insertAdjacentHTML('beforeend', html);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+    window.location.reload();
+  } catch (err) {
+    document.getElementById(loadingId).remove();
+    chatMessages.insertAdjacentHTML('beforeend', '<div class="text-error text-sm">Hiba a küldés során.</div>');
+  } finally {
+    input.disabled = false;
+    e.target.querySelector('button').disabled = false;
+    input.value = '';
+  }
+}
+
+async function approveDoc() {
+  const resp = await fetch(`/generators/${GEN_ID}/approve`, { method: 'POST' });
+  if (resp.ok) {
+    document.getElementById('approve-btn').classList.add('hidden');
+    document.getElementById('download-btn').classList.remove('hidden');
+    updateStatusBadge('approved');
+  }
+}
+
+function showWarnings(warnings) {
+  const leftPanel = document.getElementById('left-panel');
+  const existing = document.getElementById('warnings-alert');
+  if (existing) existing.remove();
+  const alert = document.createElement('div');
+  alert.id = 'warnings-alert';
+  alert.className = 'alert alert-warning py-2 px-4 text-xs rounded-none border-b border-base-300 flex-shrink-0';
+  alert.innerHTML = `<div><strong>Figyelmeztetések:</strong><ul class="mt-1 space-y-1">${warnings.map(w => `<li>• ${w}</li>`).join('')}</ul></div>`;
+  const genIndicator = document.getElementById('generating-indicator');
+  leftPanel.insertBefore(alert, genIndicator);
+}
+
+// Resizer
+const resizer = document.getElementById('resizer');
+const leftPanel = document.getElementById('left-panel');
+const container = document.getElementById('split-container');
+let isResizing = false;
+
+resizer.addEventListener('mousedown', () => {
+  isResizing = true;
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isResizing) return;
+  const containerRect = container.getBoundingClientRect();
+  const newWidth = ((e.clientX - containerRect.left) / containerRect.width) * 100;
+  if (newWidth > 20 && newWidth < 80) {
+    leftPanel.style.width = `${newWidth}%`;
+  }
+});
+
+document.addEventListener('mouseup', () => {
+  isResizing = false;
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+});
+</script>
+{% endblock %}

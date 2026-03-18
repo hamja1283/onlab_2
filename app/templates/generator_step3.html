@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}3. lépés – Kontextus – Jogi Dokumentumfeldolgozó{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <div class="flex items-center gap-3 mb-4">
+    <a href="/generators/{{ gen_doc.id }}/step2" class="btn btn-ghost btn-sm">←</a>
+    <div>
+      <h1 class="text-xl font-bold">{{ gen_doc.template.display_name }}</h1>
+      <p class="text-base-content/60 text-sm">{{ gen_doc.case.name }}</p>
+    </div>
+  </div>
+
+  <!-- Progressbar -->
+  <ul class="steps w-full mb-6 text-sm">
+    <li class="step step-primary">Adatok</li>
+    <li class="step step-primary">Kérdések</li>
+    <li class="step step-primary">Kontextus</li>
+  </ul>
+
+  <form method="post" action="/generators/{{ gen_doc.id }}/step3" id="main-form">
+    <div class="card bg-base-100 border border-base-300 shadow mb-4">
+      <div class="card-body p-4">
+        <label class="label py-0 mb-2">
+          <span class="label-text font-semibold">Szabad szöveges kontextus</span>
+        </label>
+        <p class="text-sm text-base-content/60 mb-3">
+          Mondjon el mindent az ügyről szabad szövegként. Minél több kontextust ad meg, annál pontosabb dokumentumot kapunk.
+        </p>
+        <textarea
+          name="extra_context"
+          id="extra_context"
+          rows="6"
+          class="textarea textarea-bordered text-sm w-full"
+          placeholder="Pl.: Az ügyfelem 2024 januárjában vásárolt egy gépjárművet, azonban..."
+        ></textarea>
+      </div>
+    </div>
+
+    <!-- Ellenőrző kérdések -->
+    <div class="card bg-base-100 border border-base-300 shadow mb-4">
+      <div class="card-body p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-semibold">Ellenőrző kérdések generálása</h3>
+          <button
+            type="button"
+            class="btn btn-outline btn-sm"
+            onclick="generateQuestions()"
+            id="gen-questions-btn"
+          >
+            Kérdések generálása
+          </button>
+        </div>
+        <p class="text-sm text-base-content/60 mb-3">
+          Az AI átnézi az eddig megadott adatokat és felteszi a hiányzó kérdéseket.
+        </p>
+        <div id="preliminary-questions-container">
+          <!-- JS tölti be -->
+        </div>
+        <textarea name="prelim_answers" id="prelim_answers" class="hidden"></textarea>
+      </div>
+    </div>
+
+    <div class="flex justify-end gap-2">
+      <a href="/generators/{{ gen_doc.id }}/step2" class="btn btn-ghost btn-sm">Vissza</a>
+      <button type="submit" class="btn btn-primary btn-sm">Dokumentum generálása</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function generateQuestions() {
+  const btn = document.getElementById('gen-questions-btn');
+  const container = document.getElementById('preliminary-questions-container');
+  const extraContext = document.getElementById('extra_context').value;
+
+  btn.disabled = true;
+  btn.textContent = 'Generálás...';
+  container.innerHTML = '<div class="loading loading-spinner loading-sm"></div>';
+
+  const formData = new FormData();
+  formData.append('extra_context', extraContext);
+
+  try {
+    const resp = await fetch('/generators/{{ gen_doc.id }}/step3/questions', {
+      method: 'POST',
+      body: formData,
+    });
+    const html = await resp.text();
+    container.innerHTML = html;
+  } catch (e) {
+    container.innerHTML = '<p class="text-error text-sm">Hiba a kérdések generálása során.</p>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Kérdések generálása';
+  }
+}
+
+// Collect preliminary answers before form submit
+document.getElementById('main-form').addEventListener('submit', function() {
+  const answers = [];
+  document.querySelectorAll('.prelim-answer').forEach(el => {
+    const question = el.dataset.question;
+    const answer = el.value;
+    if (answer.trim()) {
+      answers.push(`K: ${question}\nV: ${answer}`);
+    }
+  });
+  document.getElementById('prelim_answers').value = answers.join('\n\n');
+});
+</script>
+{% endblock %}

@@ -16,26 +16,9 @@
       Q&amp;A –
       {% if conv.scope == 'document' %}Dokumentum szintű{% else %}Ügy szintű{% endif %}
     </span>
-    {% if conv.scope == 'case' %}
-    <div class="tooltip tooltip-bottom" data-tip="Ügy szintű kérdésnél az összes dokumentum szövege elküldésre kerül az AI-nak.">
-      <span class="badge badge-warning badge-sm cursor-help">⚠ Magas tokenfelhasználás</span>
-    </div>
-    {% endif %}
   </div>
 
   <div class="flex items-center gap-4">
-    {% set pct = ((daily_requests / daily_request_limit) * 100) | int %}
-    {% if pct < 50 %}{% set bar_cls = "progress-success" %}
-    {% elif pct < 80 %}{% set bar_cls = "progress-warning" %}
-    {% else %}{% set bar_cls = "progress-error" %}{% endif %}
-    <div id="daily-usage-widget" class="flex items-center gap-2 text-xs text-base-content/60">
-      <span class="hidden sm:inline">Napi limit:</span>
-      <div class="tooltip tooltip-bottom" data-tip="{{ daily_requests }} / {{ daily_request_limit }} kérés{% if daily_tokens %} · {{ '{:,}'.format(daily_tokens) }} token{% endif %}">
-        <progress class="progress {{ bar_cls }} w-24 h-2" value="{{ daily_requests }}" max="{{ daily_request_limit }}"></progress>
-      </div>
-      <span class="font-mono tabular-nums">{{ daily_requests }}/{{ daily_request_limit }}</span>
-    </div>
-
     <a href="/conversations/new?case_id={{ conv.case_id }}&scope={{ conv.scope }}{% if conv.document_id %}&document_id={{ conv.document_id }}{% endif %}"
        class="btn btn-ghost btn-xs"
        onclick="return confirm('Új beszélgetést indítasz? A jelenlegi elvész.')">
@@ -58,7 +41,8 @@
           <div class="bg-primary text-primary-content text-sm rounded-2xl rounded-br-sm px-4 py-2 max-w-[80%] break-words">{{ msg.content }}</div>
         </div>
         {% else %}
-        <div class="flex flex-col gap-1">
+        <div class="flex flex-col gap-1"
+             data-sources='[{% for src in msg.sources %}{"doc_id":{{ src.document_id }},"page":{{ src.page_number }},"x0":{{ src.x0 if src.x0 is not none else 0 }},"y0":{{ src.y0 if src.y0 is not none else 0 }},"x1":{{ src.x1 if src.x1 is not none else 0 }},"y1":{{ src.y1 if src.y1 is not none else 0 }}}{% if not loop.last %},{% endif %}{% endfor %}]'>
           <div class="prose prose-sm max-w-none bg-base-200 text-base-content rounded-2xl rounded-bl-sm px-4 py-3 w-full markdown-content" data-markdown="{{ msg.content }}"></div>
           {% if msg.sources %}
           <div class="px-1">
@@ -67,7 +51,7 @@
               {% for src in msg.sources %}
               <button class="text-xs text-primary hover:bg-base-200 px-2 py-1 rounded text-left leading-snug"
                       onclick="jumpToSource({{ src.document_id }}, {{ src.page_number }}, {{ src.x0 if src.x0 is not none else 'null' }}, {{ src.y0 if src.y0 is not none else 'null' }}, {{ src.x1 if src.x1 is not none else 'null' }}, {{ src.y1 if src.y1 is not none else 'null' }})">
-                ► {{ src.source_text[:80] }}{% if src.source_text|length > 80 %}…{% endif %} <span class="text-base-content/40">({{ src.page_number }}. o.)</span>
+                <span class="font-mono font-semibold">[{{ loop.index }}]</span> ► {{ src.source_text[:80] }}{% if src.source_text|length > 80 %}…{% endif %} <span class="text-base-content/40">({{ src.page_number }}. o.)</span>
               </button>
               {% endfor %}
             </div>
@@ -78,16 +62,8 @@
       {% endfor %}
     </div>
 
-    <!-- Token figyelmeztetés + beviteli mező -->
+    <!-- Beviteli mező -->
     <div class="p-4 border-t border-base-300 space-y-3">
-      <div class="flex items-center gap-1.5 text-xs text-base-content/50 px-1">
-        <span>Becsült / kérdés:</span>
-        <span class="font-mono font-medium text-base-content/70"><span id="token-estimate-value">~{{ "{:,}".format(token_estimate) }}</span> token</span>
-        {% if conv.scope == 'case' %}
-        <span class="text-warning">· ügy szintű (összes dokumentum)</span>
-        {% endif %}
-      </div>
-
       <form
         hx-post="/conversations/{{ conv.id }}/messages"
         hx-target="#chat-messages"
@@ -147,11 +123,28 @@
 
   marked.setOptions({ breaks: true });
 
+  function injectSourceLinks(container) {
+    const sources = JSON.parse(container.getAttribute('data-sources') || '[]');
+    if (!sources.length) return;
+    const contentEl = container.querySelector('.markdown-content');
+    if (!contentEl) return;
+    contentEl.innerHTML = contentEl.innerHTML.replace(/\[(\d+)\]/g, (match, n) => {
+      const src = sources[parseInt(n) - 1];
+      if (!src) return match;
+      return `<sup><button
+          class="text-primary hover:text-primary-focus font-semibold text-xs leading-none cursor-pointer"
+          onclick="event.stopPropagation(); jumpToSource(${src.doc_id}, ${src.page}, ${src.x0}, ${src.y0}, ${src.x1}, ${src.y1})"
+          title="Forrás ${n} megnyitása">[${n}]</button></sup>`;
+    });
+  }
+
   function renderMarkdown(root) {
     const els = (root || document).querySelectorAll('.markdown-content:not([data-rendered])');
     els.forEach(el => {
       el.innerHTML = marked.parse(el.dataset.markdown || '');
       el.dataset.rendered = '1';
+      const container = el.closest('[data-sources]');
+      if (container) injectSourceLinks(container);
     });
   }
 

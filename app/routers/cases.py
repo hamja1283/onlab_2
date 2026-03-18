@@ -90,3 +90,42 @@ def refresh_status(case_id: int, db: Session = Depends(get_db)):
     for doc in case.documents:
         counts[doc.status] = counts.get(doc.status, 0) + 1
     return counts
+
+
+@router.get("/cases/{case_id}/persons")
+def case_persons(case_id: int, db: Session = Depends(get_db)):
+    """Kinyert személyek listája az ügyből (auto-fill Step 1-hez)."""
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=404)
+
+    persons = []
+    for doc in case.documents:
+        if doc.status != "done":
+            continue
+        felek_fields = [
+            f for f in doc.extracted_fields
+            if f.field_category == "Felek" and f.field_value
+        ]
+        name_fields = [f for f in felek_fields if "nev" in f.field_key.lower()]
+        for nf in name_fields:
+            person_data: dict = {"label": nf.field_value, "fields": {}}
+            for ff in felek_fields:
+                if "cim" in ff.field_key.lower() or "lakhely" in ff.field_key.lower():
+                    person_data["fields"]["kerelmezo_cim"] = ff.field_value
+                elif "szuletes" in ff.field_key.lower():
+                    person_data["fields"]["kerelmezo_szuletes"] = ff.field_value
+                elif "anya" in ff.field_key.lower():
+                    person_data["fields"]["kerelmezo_anya"] = ff.field_value
+            person_data["fields"]["kerelmezo_nev"] = nf.field_value
+            persons.append(person_data)
+
+    # Deduplicate by label
+    seen: set[str] = set()
+    unique_persons = []
+    for p in persons:
+        if p["label"] not in seen:
+            seen.add(p["label"])
+            unique_persons.append(p)
+
+    return unique_persons

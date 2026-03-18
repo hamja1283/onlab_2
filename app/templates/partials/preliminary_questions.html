@@ -1,0 +1,19 @@
+{% if questions %}
+<div class="space-y-3">
+  {% for q in questions %}
+  <div class="form-control">
+    <label class="label py-1">
+      <span class="label-text text-sm">{{ q }}</span>
+    </label>
+    <textarea
+      class="textarea textarea-bordered textarea-sm prelim-answer"
+      data-question="{{ q }}"
+      rows="2"
+      placeholder="Válasz..."
+    ></textarea>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-sm text-success">Minden szükséges adat megvan, nincs további kérdés.</p>
+{% endif %}

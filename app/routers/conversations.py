@@ -1,37 +1,16 @@
-from datetime import date
-
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.conversation import Conversation
 from app.models.document import Document
 from app.models.message import Message
-from app.services.qa_service import ask, estimate_tokens
-
-DAILY_REQUEST_LIMIT = 500
+from app.services.qa_service import ask
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
-
-
-def _daily_usage(db: Session) -> dict:
-    today = date.today().isoformat()
-    row = db.query(
-        func.count(Message.id).label("requests"),
-        func.sum(Message.estimated_tokens).label("tokens"),
-    ).filter(
-        Message.role == "assistant",
-        func.date(Message.created_at) == today,
-    ).first()
-    return {
-        "daily_requests": row.requests or 0,
-        "daily_tokens": row.tokens or 0,
-        "daily_request_limit": DAILY_REQUEST_LIMIT,
-    }
 
 
 @router.get("/conversations/new")
@@ -57,8 +36,6 @@ def conversation_view(conv_id: int, request: Request, db: Session = Depends(get_
     if not conv:
         raise HTTPException(status_code=404)
 
-    token_estimate = estimate_tokens(db, conv)
-
     # Dokumentumok listája a jobb panelhez (tab-okhoz)
     if conv.scope == "document" and conv.document_id:
         docs = [db.get(Document, conv.document_id)]
@@ -74,9 +51,7 @@ def conversation_view(conv_id: int, request: Request, db: Session = Depends(get_
         {
             "request": request,
             "conv": conv,
-            "token_estimate": token_estimate,
             "docs": docs,
-            **_daily_usage(db),
         },
     )
 
@@ -99,7 +74,6 @@ def send_message(
         assistant_msg = ask(conv, question.strip(), db)
     except ResourceExhausted:
         raise HTTPException(status_code=429, detail="rate_limit")
-    token_estimate = estimate_tokens(db, conv)
 
     return templates.TemplateResponse(
         "partials/message.html",
@@ -107,9 +81,7 @@ def send_message(
             "request": request,
             "question": question.strip(),
             "msg": assistant_msg,
-            "token_estimate": token_estimate,
             "conv_id": conv_id,
-            **_daily_usage(db),
         },
     )
 

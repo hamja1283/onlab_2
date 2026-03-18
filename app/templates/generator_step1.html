@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}1. lépés – Adatok – Jogi Dokumentumfeldolgozó{% endblock %}
+
+{% block head %}
+<script>
+async function loadPersons(caseId) {
+  const resp = await fetch(`/cases/${caseId}/persons`);
+  const persons = await resp.json();
+  const select = document.getElementById('person-select');
+  select.innerHTML = '<option value="">-- Válasszon személyt --</option>';
+  persons.forEach((p, i) => {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = p.label;
+    select.appendChild(opt);
+  });
+  window._persons = persons;
+}
+
+function autofillPerson() {
+  const select = document.getElementById('person-select');
+  const idx = select.value;
+  if (idx === "" || !window._persons) return;
+  const person = window._persons[parseInt(idx)];
+  if (!person) return;
+  Object.entries(person.fields).forEach(([key, value]) => {
+    const input = document.getElementById(`field_${key}`);
+    if (input && value) {
+      input.value = value;
+      input.classList.add('bg-blue-50', 'dark:bg-blue-900/20');
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadPersons({{ case.id }});
+});
+</script>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto">
+  <div class="flex items-center gap-3 mb-4">
+    <a href="/generators/new?case_id={{ case.id }}" class="btn btn-ghost btn-sm">←</a>
+    <div>
+      <h1 class="text-xl font-bold">{{ template.display_name }}</h1>
+      <p class="text-base-content/60 text-sm">{{ case.name }}</p>
+    </div>
+  </div>
+
+  <!-- Progressbar -->
+  <ul class="steps w-full mb-6 text-sm">
+    <li class="step step-primary">Adatok</li>
+    <li class="step">Kérdések</li>
+    <li class="step">Kontextus</li>
+  </ul>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <!-- Bal: személyek selector -->
+    <div class="lg:col-span-1">
+      <div class="card bg-base-100 border border-base-300 shadow">
+        <div class="card-body p-4">
+          <h3 class="font-semibold text-sm mb-2">Auto-kitöltés ügyadatokból</h3>
+          <select id="person-select" class="select select-bordered select-sm w-full" onchange="autofillPerson()">
+            <option value="">-- Betöltés... --</option>
+          </select>
+          <p class="text-xs text-base-content/50 mt-2">Válasszon személyt az automatikus kitöltéshez</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Jobb: form -->
+    <div class="lg:col-span-2">
+      <form method="post" action="/generators/step1">
+        <input type="hidden" name="case_id" value="{{ case.id }}">
+        <input type="hidden" name="template_type" value="{{ template.template_type }}">
+
+        {% set categories = [] %}
+        {% for field in form_fields %}
+          {% if field.category not in categories %}
+            {% set _ = categories.append(field.category) %}
+          {% endif %}
+        {% endfor %}
+
+        {% for category in categories %}
+        <div class="card bg-base-100 border border-base-300 shadow mb-4">
+          <div class="card-body p-4">
+            <h3 class="font-semibold text-sm text-base-content/70 uppercase tracking-wide mb-3">{{ category }}</h3>
+            <div class="grid gap-3">
+              {% for field in form_fields %}
+                {% if field.category == category %}
+                <div class="form-control">
+                  <label class="label py-1">
+                    <span class="label-text text-sm">
+                      {{ field.label }}
+                      {% if field.required %}<span class="text-error ml-1">*</span>{% endif %}
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    id="field_{{ field.key }}"
+                    name="{{ field.key }}"
+                    class="input input-bordered input-sm"
+                    {% if field.required %}required{% endif %}
+                  >
+                </div>
+                {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+
+        <div class="flex justify-end gap-2 mt-4">
+          <a href="/generators/new?case_id={{ case.id }}" class="btn btn-ghost btn-sm">Vissza</a>
+          <button type="submit" class="btn btn-primary btn-sm">Következő →</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

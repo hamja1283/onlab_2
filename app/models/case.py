@@ -23,3 +23,6 @@ class Case(Base):
     conversations: Mapped[list["Conversation"]] = relationship(  # noqa: F821
         back_populates="case", cascade="all, delete-orphan"
     )
+    generated_documents: Mapped[list["GeneratedDocument"]] = relationship(  # noqa: F821
+        back_populates="case", cascade="all, delete-orphan"
+    )

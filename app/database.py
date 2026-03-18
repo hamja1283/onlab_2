@@ -34,5 +34,5 @@ def get_db():
 
 
 def init_db():
-    from app.models import case, conversation, document, extracted_field  # noqa: F401
+    from app.models import case, conversation, document, extracted_field, document_template, generated_document  # noqa: F401
     Base.metadata.create_all(bind=engine)

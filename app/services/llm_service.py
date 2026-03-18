@@ -34,6 +34,40 @@ class LLMService(ABC):
         """Q&A hívás: context = összefűzött dokumentumszöveg(ek)."""
         ...
 
+    @abstractmethod
+    def preliminary_questions(self, form_data: dict, qa: dict, extra_context: str) -> list[str]:
+        """Tisztázó kérdések generálása a megadott adatok alapján."""
+        ...
+
+    @abstractmethod
+    def analyze_case(self, form_data: dict, qa: dict, extra: str, example_text: str) -> str:
+        """Ügy elemzése – szöveges összefoglalás a dokumentumgeneráláshoz."""
+        ...
+
+    @abstractmethod
+    def generate_document(
+        self,
+        analysis: str,
+        form_data: dict,
+        qa: dict,
+        extra: str,
+        template_type: str,
+        example_text: str,
+        questions: list,
+    ) -> str:
+        """Jogi dokumentum generálása HTML formátumban."""
+        ...
+
+    @abstractmethod
+    def validate_document(self, doc_html: str, required_elements: list[str]) -> list[str]:
+        """Dokumentum validálása – hiányzó elemek listája."""
+        ...
+
+    @abstractmethod
+    def refine_document(self, doc_html: str, comment: str) -> str:
+        """Dokumentum finomítása megjegyzés alapján, HTML kimenet."""
+        ...
+
 
 class GeminiService(LLMService):
     _EXTRACTION_SYSTEM = """Te egy jogi dokumentumfeldolgozó AI vagy.
@@ -72,6 +106,8 @@ Az "answer" mező Markdown formázást támogat – használd, ha javítja az ol
 - Félkövér (**szöveg**), dőlt (*szöveg*)
 - Felsorolás (- elem) vagy számozott lista (1. elem)
 - Alcím (## vagy ###) hosszabb válaszoknál
+
+Ha egy állítást alátámasztó forrást adol meg a "sources" tömbben, jelöld a válasz szövegében szögletes zárójelben a forrás 1-alapú sorszámával: [1], [2] stb.
 
 Válaszolj KIZÁRÓLAG valid JSON-ban:
 {
@@ -129,6 +165,151 @@ Válaszolj KIZÁRÓLAG valid JSON-ban:
         qa_response = QAResponse.model_validate_json(raw.strip())
         tokens_used = getattr(response.usage_metadata, "total_token_count", 0) or 0
         return LLMAnswer(response=qa_response, tokens_used=tokens_used)
+
+
+    def preliminary_questions(self, form_data: dict, qa: dict, extra_context: str) -> list[str]:
+        prompt = f"""Te egy jogi dokumentumszövegező asszisztens vagy.
+Az alábbi adatok alapján fogalmazz meg legfeljebb 5 tisztázó kérdést, amelyek segíthetnek a dokumentum pontosabb elkészítésében.
+Ha minden szükséges adat megvan, visszaadhatsz üres listát is.
+
+Kitöltött adatok: {json.dumps(form_data, ensure_ascii=False)}
+Kérdések és válaszok: {json.dumps(qa, ensure_ascii=False)}
+Extra kontextus: {extra_context}
+
+Válaszolj KIZÁRÓLAG valid JSON tömbben (string-ek listája):
+["kérdés1", "kérdés2", ...]"""
+
+        response = self._model.generate_content(
+            prompt,
+            generation_config=genai.GenerationConfig(response_mime_type="application/json"),
+        )
+        raw = response.text.strip()
+        if raw.startswith("```"):
+            raw = raw.split("```")[1]
+            if raw.startswith("json"):
+                raw = raw[4:]
+        result = json.loads(raw.strip())
+        return result if isinstance(result, list) else []
+
+    def analyze_case(self, form_data: dict, qa: dict, extra: str, example_text: str) -> str:
+        prompt = f"""Te egy jogi dokumentumszövegező asszisztens vagy.
+Elemezd az alábbi ügyet és foglalja össze a lényeges tényeket, jogi kérdéseket és a kérelem alapját.
+Ez az elemzés segít majd a dokumentum megírásában.
+
+Kitöltött adatok: {json.dumps(form_data, ensure_ascii=False)}
+Kérdések és válaszok: {json.dumps(qa, ensure_ascii=False)}
+Extra kontextus: {extra}
+{"Példa dokumentum (referencia): " + example_text[:2000] if example_text else ""}
+
+Adj részletes elemzést magyar nyelven."""
+
+        response = self._model.generate_content(prompt)
+        return response.text.strip()
+
+    def generate_document(
+        self,
+        analysis: str,
+        form_data: dict,
+        qa: dict,
+        extra: str,
+        template_type: str,
+        example_text: str,
+        questions: list,
+    ) -> str:
+        questions_with_answers = []
+        for q in questions:
+            answer = qa.get(q["id"], "")
+            if answer:
+                questions_with_answers.append(f"K: {q['question']}\nV: {answer}")
+        qa_text = "\n\n".join(questions_with_answers)
+
+        prompt = f"""Te egy jogi dokumentumszövegező asszisztens vagy. Írj egy '{template_type}' típusú jogi dokumentumot HTML formátumban.
+
+ELEMZÉS:
+{analysis}
+
+KITÖLTÖTT ADATOK:
+{json.dumps(form_data, ensure_ascii=False, indent=2)}
+
+KÉRDÉSEK ÉS VÁLASZOK:
+{qa_text}
+
+EXTRA KONTEXTUS:
+{extra}
+
+{"PÉLDADOKUMENTUM (stílus és struktúra referencia):\\n" + example_text[:3000] if example_text else ""}
+
+UTASÍTÁSOK:
+- Írj teljes, professzionális jogi dokumentumot
+- Használj megfelelő jogi terminológiát
+- A dokumentum legyen strukturált: tényállás, jogi érvelés, kérelem szekciókkal
+- HTML formátum: használj <div>, <p>, <h2>, <h3> tageket
+- A tényállás szekciót jelöld: <div id="tenyallas">...</div>
+- A jogi érvelés szekciót jelöld: <div id="jogi_ervel">...</div>
+- A kérelem szekciót jelöld: <div id="kerelem">...</div>
+- Minden szekció legyen részletes és jogilag megalapozott
+- Hivatkozz releváns jogszabályokra ahol szükséges
+
+Válaszolj CSAK a HTML tartalommal, markdown vagy kódblokk nélkül."""
+
+        response = self._model.generate_content(prompt)
+        content = response.text.strip()
+        if content.startswith("```"):
+            content = content.split("```")[1]
+            if content.startswith("html"):
+                content = content[4:]
+            content = content.rsplit("```", 1)[0]
+        return content.strip()
+
+    def validate_document(self, doc_html: str, required_elements: list[str]) -> list[str]:
+        if not required_elements:
+            return []
+
+        prompt = f"""Te egy jogi dokumentum ellenőrző AI vagy.
+Ellenőrizd, hogy az alábbi HTML dokumentum tartalmazza-e az összes szükséges elemet.
+Ha hiányzik valami, add meg mint figyelmeztetést.
+
+Szükséges elemek:
+{json.dumps(required_elements, ensure_ascii=False)}
+
+Dokumentum:
+{doc_html[:5000]}
+
+Válaszolj KIZÁRÓLAG valid JSON tömbben (hiányzó/hiányos elemek listája, ha minden ok üres lista):
+["figyelmeztetés1", "figyelmeztetés2", ...]"""
+
+        response = self._model.generate_content(
+            prompt,
+            generation_config=genai.GenerationConfig(response_mime_type="application/json"),
+        )
+        raw = response.text.strip()
+        if raw.startswith("```"):
+            raw = raw.split("```")[1]
+            if raw.startswith("json"):
+                raw = raw[4:]
+        result = json.loads(raw.strip())
+        return result if isinstance(result, list) else []
+
+    def refine_document(self, doc_html: str, comment: str) -> str:
+        prompt = f"""Te egy jogi dokumentumszövegező asszisztens vagy.
+Módosítsd az alábbi HTML dokumentumot a megjegyzés alapján.
+Tartsd meg a dokumentum struktúráját és formátumát (id attribútumok: tenyallas, jogi_ervel, kerelem).
+
+MEGJEGYZÉS: {comment}
+
+DOKUMENTUM:
+{doc_html}
+
+Válaszolj CSAK a módosított HTML tartalommal, markdown vagy kódblokk nélkül."""
+
+        response = self._model.generate_content(prompt)
+        content = response.text.strip()
+        if content.startswith("```"):
+            content = content.split("```")[1]
+            if content.startswith("html"):
+                content = content[4:]
+            content = content.rsplit("```", 1)[0]
+        return content.strip()
 
 
 def get_llm_service() -> LLMService:

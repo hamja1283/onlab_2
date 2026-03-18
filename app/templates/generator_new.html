@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Dokumentum generálása – Jogi Dokumentumfeldolgozó{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <div class="flex items-center gap-3 mb-6">
+    <a href="/cases/{{ case.id }}" class="btn btn-ghost btn-sm">←</a>
+    <div>
+      <h1 class="text-2xl font-bold">Dokumentum generálása</h1>
+      <p class="text-base-content/60 text-sm">{{ case.name }}</p>
+    </div>
+  </div>
+
+  <div class="card bg-base-100 border border-base-300 shadow">
+    <div class="card-body">
+      <h2 class="card-title text-lg mb-4">Válassza ki a dokumentum típusát</h2>
+      <div class="grid gap-3">
+        {% for tpl in doc_templates %}
+        <a href="/generators/step1?case_id={{ case.id }}&type={{ tpl.template_type }}"
+           class="btn btn-outline justify-start text-left h-auto py-3 px-4">
+          <div>
+            <div class="font-medium">{{ tpl.display_name }}</div>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

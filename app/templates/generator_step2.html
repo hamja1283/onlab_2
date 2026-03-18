@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}2. lépés – Kérdések – Jogi Dokumentumfeldolgozó{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <div class="flex items-center gap-3 mb-4">
+    <a href="/generators/{{ gen_doc.id }}/step2" class="btn btn-ghost btn-sm">←</a>
+    <div>
+      <h1 class="text-xl font-bold">{{ gen_doc.template.display_name }}</h1>
+      <p class="text-base-content/60 text-sm">{{ gen_doc.case.name }}</p>
+    </div>
+  </div>
+
+  <!-- Progressbar -->
+  <ul class="steps w-full mb-6 text-sm">
+    <li class="step step-primary">Adatok</li>
+    <li class="step step-primary">Kérdések</li>
+    <li class="step">Kontextus</li>
+  </ul>
+
+  <form method="post" action="/generators/{{ gen_doc.id }}/step2">
+    <div class="space-y-4">
+      {% for q in questions %}
+      <div class="card bg-base-100 border border-base-300 shadow">
+        <div class="card-body p-4">
+          <label class="label py-0 mb-2">
+            <span class="label-text font-medium">{{ loop.index }}. {{ q.question }}</span>
+          </label>
+          <textarea
+            name="{{ q.id }}"
+            rows="3"
+            class="textarea textarea-bordered text-sm w-full"
+            placeholder="Válasz megadása..."
+          ></textarea>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="flex justify-end gap-2 mt-6">
+      <a href="/generators/step1?case_id={{ gen_doc.case_id }}&type={{ gen_doc.template.template_type }}" class="btn btn-ghost btn-sm">Vissza</a>
+      <button type="submit" class="btn btn-primary btn-sm">Következő →</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
