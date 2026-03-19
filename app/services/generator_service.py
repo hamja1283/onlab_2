@@ -9,6 +9,50 @@ from app.services.llm_service import get_llm_service
 logger = logging.getLogger(__name__)
 
 
+def _auto_fix_html(html: str) -> str:
+    """Strukturális auto-javítások a generált HTML-en."""
+    import re
+
+    # Fix 1: Duplikált fejezetcímek eltávolítása a div-ek elejéről
+    for section_id, pattern in [
+        ("tenyallas", r"I\.?\s*T[eé]ny[aá]ll[aá]s"),
+        ("jogi_ervel", r"II\.?\s*Jogi\s*[eé]rvel[eé]s"),
+        ("kerelem", r"III\.?\s*K[eé]relem"),
+    ]:
+        html = re.sub(
+            rf'(<div[^>]*id="{section_id}"[^>]*>\s*)<(?:p|h[1-6])[^>]*>\s*{pattern}\s*</(?:p|h[1-6])>\s*',
+            r'\1',
+            html,
+            flags=re.IGNORECASE,
+        )
+
+    # Fix 2: Számformátum – pont mint ezres tagolás javítása szóközre (pl. "410.000 Ft" → "410 000 Ft")
+    html = re.sub(r'(\d{1,3})\.(\d{3})(\s*(?:Ft|ft))', r'\1 \2\3', html)
+
+    return html
+
+
+def _hard_validate(html: str, template_type: str) -> list[str]:
+    """LLM-független, regex-alapú validáció a mentés előtt."""
+    import re
+    warnings = []
+
+    if "bizonyitas_tanu" in template_type or "bizonyitas_szakerto" in template_type or "kozjegyzo" in template_type:
+        if re.search(r'Tisztelt\s+B[ií]r[oó]s[aá]g', html, re.IGNORECASE):
+            warnings.append("HIBA: 'Tisztelt Bíróság' szerepel a dokumentumban – közjegyző előtti eljárásban 'Tisztelt Közjegyző' a helyes megszólítás.")
+
+        if re.search(r'Pp\.\s*207\s*\.?\s*§', html):
+            warnings.append("HIBA: 'Pp. 207. §' nem létezik a 2016. évi Pp.-ben – az előzetes bizonyítás a Pp. 278–282. §§-ban van szabályozva.")
+
+        if 'Kjnp' not in html and '2008. évi XLV' not in html:
+            warnings.append("HIBA: Hiányzik a Kjnp. (2008. évi XLV. törvény) hivatkozás – kötelező eljárásjogi alap.")
+
+        if re.search(r'\d{1,3}\.\d{3}\s*Ft', html):
+            warnings.append("FIGYELMEZTETÉS: Pontos ezres tagolás található (pl. '410.000 Ft') – szóközös tagolás szükséges ('410 000 Ft').")
+
+    return warnings
+
+
 def run_generation(gen_id: int, db: Session) -> None:
     gen_doc = db.get(GeneratedDocument, gen_id)
     if not gen_doc:
@@ -36,6 +80,7 @@ def run_generation(gen_id: int, db: Session) -> None:
 
         example_text = gen_doc.template.example_text or ""
         template_display = gen_doc.template.display_name
+        case_summary = gen_doc.case.case_summary or ""
 
         # 1. Elemzési hívás
         analysis = llm.analyze_case(
@@ -43,7 +88,9 @@ def run_generation(gen_id: int, db: Session) -> None:
             qa_answers,
             extra_context + "\n" + prelim_answers,
             example_text,
+            case_summary=case_summary,
         )
+        logger.info(f"analyze_case case_summary hossza: {len(case_summary)} kar")
 
         # 2. Dokumentum generálás
         questions_list = json.loads(gen_doc.template.questions_json)
@@ -52,10 +99,11 @@ def run_generation(gen_id: int, db: Session) -> None:
             form_data=form_data,
             qa=qa_answers,
             extra=extra_context + "\n" + prelim_answers,
-            template_type=template_display,
+            template_type=gen_doc.template.template_type,
             example_text=example_text,
             questions=questions_list,
         )
+        document_html = _auto_fix_html(document_html)
 
         # 3. Mentés mint 1. verzió
         version = GeneratedDocVersion(
@@ -69,6 +117,8 @@ def run_generation(gen_id: int, db: Session) -> None:
         # 4. Validáció
         required_elements = json.loads(gen_doc.template.required_elements_json)
         warnings = llm.validate_document(document_html, required_elements)
+        hard_warnings = _hard_validate(document_html, gen_doc.template.template_type)
+        warnings = hard_warnings + warnings
 
         gen_doc.warnings_json = json.dumps(warnings, ensure_ascii=False) if warnings else None
         gen_doc.status = "draft"

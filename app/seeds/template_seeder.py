@@ -14,9 +14,12 @@ TEMPLATES_DIR = Path(__file__).parent.parent / "static" / "docx_templates"
 def _load_example_text(template_type: str) -> str | None:
     """Betölti a mintadokumentum szövegét a .txt fájlból, ha létezik."""
     txt_path = TEMPLATES_DIR / f"{template_type}_example.txt"
-    if txt_path.exists():
+    if not txt_path.exists():
+        return None
+    try:
         return txt_path.read_text(encoding="utf-8")
-    return None
+    except UnicodeDecodeError:
+        return txt_path.read_text(encoding="latin-1")
 
 
 COMMON_FIELDS = [
@@ -36,7 +39,7 @@ COMMON_FIELDS = [
 TEMPLATES_DATA = [
     {
         "template_type": "elozetels_bizonyitas_tanu",
-        "display_name": "Előzetes bizonyítás – tanúmeghallgatás",
+        "display_name": "Előzetes bizonyítás – tanúmeghallgatás iránti kérelem",
         "extra_fields": [
             {"key": "tanu_nev", "label": "Tanú neve", "category": "Tanú", "required": True},
             {"key": "tanu_cim", "label": "Tanú lakóhelye", "category": "Tanú", "required": True},
@@ -58,8 +61,14 @@ TEMPLATES_DATA = [
             "Kérelmezett neve és adatai",
             "Tanú neve és adatai",
             "Bizonyítani kívánt tény megjelölése",
-            "Előzetes bizonyítás szükségességének indoka",
-            "Bizonyítási eszköz megjelölése",
+            "Előzetes bizonyítás szükségességének indoka (bizonyítási veszélyhelyzet)",
+            "Bizonyítási eszköz megjelölése (tanúmeghallgatás)",
+            "Kjnp. 17. § (1) b) pont hivatkozás",
+            "Kjnp. 4. § alapján illetékességi nyilatkozat",
+            "Kjnp. 12. § alapján jogi képviseletre vonatkozó nyilatkozat",
+            "Párhuzamos eljárások kizárásáról szóló nyilatkozat",
+            "Tanú egészségi állapotának (orvosi adat, BNO kód) megjelölése mint bizonyítási veszélyhelyzet alapja",
+            "Mellékletek listája a kérelem után (nem IV. fejezetként, F/1. F/2. jelöléssel)",
         ],
     },
     {
@@ -319,13 +328,22 @@ def _create_docx_template(template_type: str, display_name: str) -> str:
         section.left_margin = Cm(2.5)
         section.right_margin = Cm(2.5)
 
-    # Fejléc táblázat
+    # Közjegyző adatai – jobbra igazítva, a cím előtt
+    kozjegyzo_para = doc.add_paragraph()
+    kozjegyzo_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    kozjegyzo_run = kozjegyzo_para.add_run("{{ kozjegyzo_nev }} részére\n{{ kozjegyzo_cim }}")
+    kozjegyzo_run.font.name = "Times New Roman"
+    kozjegyzo_run.font.size = Pt(12)
+
+    doc.add_paragraph()
+
+    # Felek táblázata: bal = kérelmező, jobb = kérelmezett
     header_table = doc.add_table(rows=1, cols=2)
     header_table.style = "Table Grid"
     cell_left = header_table.cell(0, 0)
     cell_right = header_table.cell(0, 1)
-    cell_left.text = "{{ kerelmezo_nev }}\n{{ kerelmezo_cim }}"
-    cell_right.text = "{{ kozjegyzo_nev }}\n{{ kozjegyzo_cim }}"
+    cell_left.text = "Kérelmező:\n{{ kerelmezo_nev }}\n{{ kerelmezo_cim }}"
+    cell_right.text = "Kérelmezett:\n{{ kerelmezett_nev }}\n{{ kerelmezett_cim }}"
     for cell in [cell_left, cell_right]:
         for para in cell.paragraphs:
             for run in para.runs:
@@ -403,11 +421,19 @@ def _create_docx_template(template_type: str, display_name: str) -> str:
 
 
 def seed_templates(db: Session) -> None:
-    """Idempotens: csak ha még nem létezik a rekord."""
+    """Idempotens: csak ha még nem létezik a rekord. Meglévőknél required_elements frissítése."""
     existing = {t.template_type for t in db.query(DocumentTemplate).all()}
 
     for tpl_data in TEMPLATES_DATA:
         if tpl_data["template_type"] in existing:
+            # Frissítjük a required_elements-t a már létező template-eknél is
+            existing_tpl = db.query(DocumentTemplate).filter_by(
+                template_type=tpl_data["template_type"]
+            ).first()
+            if existing_tpl:
+                existing_tpl.required_elements_json = json.dumps(
+                    tpl_data["required_elements"], ensure_ascii=False
+                )
             continue
 
         docx_path = _create_docx_template(tpl_data["template_type"], tpl_data["display_name"])
