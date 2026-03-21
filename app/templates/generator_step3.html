@@ -36,6 +36,21 @@
       </div>
     </div>
 
+    <!-- Ügy-kontextus panel -->
+    {% if gen_doc.case.case_summary %}
+    <details class="card bg-base-100 border border-base-300 shadow mb-4">
+      <summary class="card-body p-4 cursor-pointer font-semibold">Felhasznált ügy-kontextus</summary>
+      <div class="card-body pt-0 p-4">
+        <p class="text-sm text-base-content/80 whitespace-pre-wrap">{{ gen_doc.case.case_summary }}</p>
+      </div>
+    </details>
+    {% else %}
+    <div class="alert alert-warning mb-4 text-sm py-2">
+      Az ügy összefoglalója még nem készült el.
+      <a href="/cases/{{ gen_doc.case.id }}" class="link ml-1">Generálj összefoglalót az ügy oldalán.</a>
+    </div>
+    {% endif %}
+
     <!-- Ellenőrző kérdések -->
     <div class="card bg-base-100 border border-base-300 shadow mb-4">
       <div class="card-body p-4">

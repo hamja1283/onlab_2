@@ -32,6 +32,49 @@ def _auto_fix_html(html: str) -> str:
     return html
 
 
+def _build_header_html(form_data: dict) -> str:
+    """Determinisztikus fejléc a form_data alapján (közjegyző neve/cím, ügyszám)."""
+    kozjegyzo_nev = form_data.get("kozjegyzo_nev", "").strip()
+    kozjegyzo_cim = form_data.get("kozjegyzo_cim", "").strip()
+    ugyszam = form_data.get("ugyszam", "").strip()
+
+    lines = []
+    if kozjegyzo_nev:
+        lines.append(f"<p><strong>{kozjegyzo_nev} közjegyző részére</strong></p>")
+    if kozjegyzo_cim:
+        lines.append(f"<p>{kozjegyzo_cim}</p>")
+    if ugyszam:
+        lines.append(f"<p><strong>Ügyszám: {ugyszam}</strong></p>")
+    lines.append("<p>&nbsp;</p>")
+    return "\n".join(lines)
+
+
+def _build_signature_html(form_data: dict, template_type: str) -> str:
+    """Determinisztikus aláírásblokk a form_data alapján."""
+    alairas = form_data.get("alairas_hely_datum", "").strip()
+
+    if template_type == "tanu_vallomas_megtagadas":
+        signer_name = form_data.get("tanu_nev", "").strip()
+        signer_role = "tanú"
+    elif template_type in ("elozetes_biz_ellenfel_akadaly", "elozetes_biz_ellenfel_beleegyezik"):
+        signer_name = form_data.get("kerelmezett_nev", "").strip()
+        signer_role = "kérelmezett"
+    else:
+        signer_name = form_data.get("kerelmezo_nev", "").strip()
+        signer_role = "kérelmező"
+
+    lines = ["<p>&nbsp;</p>"]
+    if alairas:
+        lines.append(f"<p>{alairas}</p>")
+    lines.append("<p>&nbsp;</p>")
+    lines.append("<p>&nbsp;</p>")
+    lines.append("<p>_________________________</p>")
+    if signer_name:
+        lines.append(f"<p><strong>{signer_name}</strong></p>")
+    lines.append(f"<p>{signer_role}</p>")
+    return "\n".join(lines)
+
+
 def _hard_validate(html: str, template_type: str) -> list[str]:
     """LLM-független, regex-alapú validáció a mentés előtt."""
     import re
@@ -42,7 +85,7 @@ def _hard_validate(html: str, template_type: str) -> list[str]:
             warnings.append("HIBA: 'Tisztelt Bíróság' szerepel a dokumentumban – közjegyző előtti eljárásban 'Tisztelt Közjegyző' a helyes megszólítás.")
 
         if re.search(r'Pp\.\s*207\s*\.?\s*§', html):
-            warnings.append("HIBA: 'Pp. 207. §' nem létezik a 2016. évi Pp.-ben – az előzetes bizonyítás a Pp. 278–282. §§-ban van szabályozva.")
+            warnings.append("HIBA: 'Pp. 207. §' nem létezik a 2016. évi Pp.-ben – az előzetes bizonyítás a Pp. 334–338. §§-ban van szabályozva.")
 
         if 'Kjnp' not in html and '2008. évi XLV' not in html:
             warnings.append("HIBA: Hiányzik a Kjnp. (2008. évi XLV. törvény) hivatkozás – kötelező eljárásjogi alap.")
@@ -104,6 +147,11 @@ def run_generation(gen_id: int, db: Session) -> None:
             questions=questions_list,
         )
         document_html = _auto_fix_html(document_html)
+
+        # Fejléc + aláírásblokk determinisztikus hozzáadása
+        header_html = _build_header_html(form_data)
+        sig_html = _build_signature_html(form_data, gen_doc.template.template_type)
+        document_html = header_html + "\n" + document_html + "\n" + sig_html
 
         # 3. Mentés mint 1. verzió
         version = GeneratedDocVersion(

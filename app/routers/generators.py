@@ -162,7 +162,7 @@ async def step3_preliminary_questions(
     qa_field = next((f for f in gen_doc.fields if f.field_key == "_qa_answers"), None)
     qa_answers = json.loads(qa_field.field_value) if qa_field and qa_field.field_value else {}
 
-    questions = llm.preliminary_questions(form_data, qa_answers, extra_context)
+    questions = llm.preliminary_questions(form_data, qa_answers, extra_context, case_summary=gen_doc.case.case_summary or "")
 
     return templates.TemplateResponse(
         "partials/preliminary_questions.html",
@@ -348,9 +348,48 @@ def download(gen_id: int, db: Session = Depends(get_db)):
             return re.sub(r"<[^>]+>", "", inner).strip()
         return re.sub(r"<[^>]+>", "", html_content).strip()
 
-    context["LLM_TENYALLAS"] = extract_section(html, "tenyallas")
-    context["LLM_JOGI_ERVEL"] = extract_section(html, "jogi_ervel")
-    context["LLM_KERELEM"] = extract_section(html, "kerelem")
+    def strip_duplicate_header(text: str) -> str:
+        """Eltávolítja az LLM által beírt dupla fejezetcímet a div elejéről.
+        Pl. 'I. Tényállás\n...' → '...'
+        """
+        return re.sub(
+            r"^\s*(I{1,3}V?\.?\s+)?(Tény[aá]ll[aá]s|Jogi\s+[eé]rvel[eé]s|K[eé]relem)\s*[\n:]?\s*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
+
+    def fix_first_person(text: str) -> str:
+        """Egyes szám első személyű igealakok cseréje harmadik személyre
+        a tényállásban és jogi érvelésben. Csak a leggyakoribb minták."""
+        pairs = [
+            (r"\bkötöttem\b", "kötött a kérelmező"),
+            (r"\bküldtem\b", "küldött a kérelmező"),
+            (r"\bvásároltam\b", "vásárolta a kérelmező"),
+            (r"\bészleltem\b", "észlelte a kérelmező"),
+            (r"\bkészíttettem\b", "készíttette a kérelmező"),
+            (r"\bérvényesítettem\b", "érvényesítette a kérelmező"),
+            (r"\bteljesítettem\b", "teljesítette a kérelmező"),
+            (r"\bbejelentettem\b", "bejelentette a kérelmező"),
+            (r"\bkértem\b", "kérte a kérelmező"),
+            (r"\bkapcsoltam\b", "kapcsolta a kérelmező"),
+            (r"\bmegvásároltam\b", "megvásárolta a kérelmező"),
+            (r"\bbizonyítottam\b", "bizonyította a kérelmező"),
+            (r"\bfoglaltam\b", "foglalta a kérelmező"),
+            (r"\bjeleztem\b", "jelezte a kérelmező"),
+            (r"\btájékoztattam\b", "tájékoztatta a kérelmező"),
+        ]
+        for pattern, replacement in pairs:
+            text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+        return text
+
+    tenyallas_raw = extract_section(html, "tenyallas")
+    jogi_ervel_raw = extract_section(html, "jogi_ervel")
+    kerelem_raw = extract_section(html, "kerelem")
+
+    context["LLM_TENYALLAS"] = fix_first_person(strip_duplicate_header(tenyallas_raw))
+    context["LLM_JOGI_ERVEL"] = fix_first_person(strip_duplicate_header(jogi_ervel_raw))
+    context["LLM_KERELEM"] = strip_duplicate_header(kerelem_raw)  # kérelemben az első személy OK
 
     tpl = DocxTemplate(template_path)
     tpl.render(context)

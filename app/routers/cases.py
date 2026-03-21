@@ -1,5 +1,6 @@
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -12,6 +13,7 @@ from app.database import SessionLocal, get_db
 from app.models.case import Case
 from app.models.document import Document
 from app.services.document_service import process_document, refresh_case
+from app.services.llm_service import get_llm_service
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -90,6 +92,46 @@ def refresh_status(case_id: int, db: Session = Depends(get_db)):
     for doc in case.documents:
         counts[doc.status] = counts.get(doc.status, 0) + 1
     return counts
+
+
+@router.post("/cases/{case_id}/summary", response_class=HTMLResponse)
+def generate_case_summary(case_id: int, request: Request, db: Session = Depends(get_db)):
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(status_code=404)
+
+    done_docs = [d for d in case.documents if d.status == "done"]
+    if not done_docs:
+        return templates.TemplateResponse(
+            "partials/case_summary.html", {"request": request, "case": case}
+        )
+
+    documents_data = []
+    for doc in done_docs:
+        fields = {
+            f.field_key: f.field_value
+            for f in doc.extracted_fields
+            if f.field_value is not None
+        }
+        raw_text = ""
+        if doc.raw_texts:
+            sorted_pages = sorted(doc.raw_texts, key=lambda r: r.page_number)
+            raw_text = " ".join(r.text for r in sorted_pages)
+        documents_data.append({
+            "name": doc.filename,
+            "fields": fields,
+            "raw_text": raw_text[:800],
+        })
+
+    llm = get_llm_service()
+    case.case_summary = llm.summarize_case(documents_data)
+    case.case_summary_updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(case)
+
+    return templates.TemplateResponse(
+        "partials/case_summary.html", {"request": request, "case": case}
+    )
 
 
 @router.get("/cases/{case_id}/persons")

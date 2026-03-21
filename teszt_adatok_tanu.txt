@@ -1,0 +1,61 @@
+ELŐZETES BIZONYÍTÁS – TANÚMEGHALLGATÁS
+Teszt adatok – kézi kitöltéshez
+
+URL: http://localhost:8000
+Ügy: ugy_001_elozetels_biz_tanu
+Sablon: Előzetes bizonyítás – tanúmeghallgatás iránti kérelem
+
+════════════════════════════════════════
+1. LÉPÉS – ADATOK
+════════════════════════════════════════
+
+Kérelmező neve:         Varga István
+Kérelmező lakóhelye:    3300 Eger, Dobó István tér 12. II/8.
+Születési hely, idő:    (hagyd üresen ha nem kéri)
+Anyja neve:             (hagyd üresen ha nem kéri)
+Email:                  (hagyd üresen)
+Telefon:                (hagyd üresen)
+
+Kérelmezett neve:       Kovács Péter
+Kérelmezett lakóhelye:  3529 Miskolc, Kossuth Lajos utca 45. I/3.
+
+Közjegyző neve:         Dr. Szabó András közjegyző
+Közjegyző címe:         3300 Eger, Érsek utca 9.
+
+Tanú neve:              Dr. Molnár József
+Tanú lakóhelye:         3300 Eger, Rákóczi utca 8. fszt. 2.
+
+Jármű rendszáma:        ABC-123
+Alvázszám:              JTDBT923391234567
+Vételár:                2 500 000 Ft
+Szerződés dátuma:       2025. október 15.
+
+Aláírás helye, dátuma:  Eger, 2025. november 20.
+
+════════════════════════════════════════
+2. LÉPÉS – KÉRDÉSEK
+════════════════════════════════════════
+
+Mi az előzetes bizonyítás célja?
+→ Dr. Molnár József tanúvallomásának rögzítése arról, hogy jelen volt az adásvételnél tanúként, és a szerződés aláírásakor a jármű állapotáról tudomása volt.
+
+Miért szükséges most bizonyítani? Mi a veszély?
+→ Dr. Molnár József Parkinson-kórban szenved (H-Y III. stádium). Az orvosi prognózis szerint nyilatkozattételi képessége 6–12 hónapon belül számottevően csökkenhet (Markhot Ferenc Kórház, Dr. Fekete Ildikó igazolása, 2025.11.10.).
+
+Mi volt az ügylet lényege?
+→ Toyota Corolla 1.6 Comfort (ABC-123 rsz.) adásvétele 2025. október 15-én Egerben, 2 500 000 Ft vételáron. Az átadást követő 3 napon belül rejtett motorhiba (főtengelycsapágy-kopás) derült ki.
+
+Mi a vita lényege a felek között?
+→ Kovács Péter nem teljesítette a szavatossági igényt a felszólítólevél (2025.11.03., VI/2025/1103) ellenére sem. A kérelmező 480 000 Ft vételárcsökkentést követel.
+
+Mit tud a tanú az ügyről?
+→ Dr. Molnár József jelen volt az adásvételi szerződés megkötésénél tanúként, aláírta azt. Tudomása volt a jármű átadáskori állapotáról és a felek nyilatkozatairól.
+
+Milyen egyéb bizonyítékot csatolnak mellékletként?
+→ Adásvételi szerződés, Miskolci Toyota Kft. szakvélemény (MSZ-2025/1022), orvosi igazolás (Dr. Fekete Ildikó, 2025.11.10.), felszólítólevél (VI/2025/1103).
+
+════════════════════════════════════════
+3. LÉPÉS – KONTEXTUS (extra mező)
+════════════════════════════════════════
+
+Varga István 2025. október 15-én vásárolta meg Kovács Pétertől a Toyota Corolla 1.6 Comfort típusú, ABC-123 rendszámú gépjárművet 2 500 000 Ft-ért. Az átadást követő 3 napon belül rejtett motorhiba (főtengelycsapágy-kopás) derült ki, amelynek javítási költsége 410–530 000 Ft. A Miskolci Toyota Kft. szakvéleménye (MSZ-2025/1022) szerint a hiba az adásvétel időpontjában már fennállt. A főtengelycsapágy-hézag mért értéke 0,13–0,14 mm, a megengedett 0,05 mm helyett. Az olajnyomás hidegen 1,8 bar (minimum: 3,5 bar), melegen 2,1 bar (minimum: 2,5 bar). A jármű alvázszáma JTDBT923391234567, km-óra állása 87 342 km. A felszólítólevél iktatószáma VI/2025/1103, kelte 2025. november 3., követelt összeg 480 000 Ft vételárcsökkentés, 15 napos határidővel. Kovács Péter nem válaszolt. Az adásvételi szerződésnél jelen lévő tanú, Dr. Molnár József (szül. Budapest, 1955. február 28.) Parkinson-kóros (G20, H-Y III. stádium), és orvosi prognózis szerint belátható időn belül elveszítheti nyilatkozattételi képességét. Kovács Péter a szavatossági igényt a felszólítólevél ellenére sem teljesítette.

@@ -6,11 +6,14 @@ Helyette: response_mime_type="application/json" + manuális Pydantic parsing.
 """
 
 import json
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
 import google.generativeai as genai
+
+logger = logging.getLogger(__name__)
 
 from app.config import get_settings
 from app.schemas.extraction import DocumentExtraction
@@ -157,7 +160,8 @@ Válaszolj KIZÁRÓLAG valid JSON-ban:
         return True
 
     def _generate(self, *args, **kwargs):
-        """generate_content wrapper automatikus kulcsrotálással 429 esetén."""
+        """generate_content wrapper automatikus kulcsrotálással 429 és invalid key esetén."""
+        import time
         import google.api_core.exceptions
         attempts = 0
         while attempts < len(self._api_keys):
@@ -165,8 +169,18 @@ Válaszolj KIZÁRÓLAG valid JSON-ban:
                 return self._model.generate_content(*args, **kwargs)  # noqa – ez a _generate belső hívása
             except google.api_core.exceptions.ResourceExhausted:
                 attempts += 1
+                logger.warning(f"429 kvóta kimerült (kulcs {self._key_index + 1}/{len(self._api_keys)})")
                 if not self._rotate_key() or attempts >= len(self._api_keys):
-                    raise Exception("Minden API kulcs kvótája kimerült. Próbálkozz később.")
+                    raise Exception("Minden API kulcs napi kvótája kimerült. Próbálkozz holnap.")
+                time.sleep(2)
+            except google.api_core.exceptions.InvalidArgument as e:
+                if "API_KEY_INVALID" in str(e) or "API key not valid" in str(e):
+                    attempts += 1
+                    logger.error(f"Érvénytelen API kulcs (index {self._key_index + 1}/{len(self._api_keys)}), rotálás...")
+                    if not self._rotate_key() or attempts >= len(self._api_keys):
+                        raise Exception("Minden API kulcs érvénytelen. Ellenőrizd a .env fájlban a GOOGLE_API_KEYS értékét.")
+                else:
+                    raise
         raise Exception("Minden API kulcs kvótája kimerült.")
 
     def extract(self, text: str) -> DocumentExtraction:
@@ -291,7 +305,9 @@ Az alábbi hivatkozások szerepelhetnek a dokumentumban – más NEM:
   KELLÉKSZAVATOSSÁG (mindhárom hivatkozandó):
   (6) 2013. évi V. törvény (Ptk.) 6:157. § (1) bekezdés – hibás teljesítés fogalma
   (7) Ptk. 6:159. § (1) bekezdés – kellékszavatossági jogok (árcsökkentés, csere, javítás)
-  (8) Ptk. 6:162. § (1) bekezdés – 6 hónapos vélelem
+  (8) Ptk. 6:158. § (1) bekezdés – 6 hónapos vélelem a hiba teljesítéskori fennállásáról
+      (fogyasztói szerz.-nél 1 év – 373/2021. Korm. r.)
+      ✗ TILOS: Ptk. 6:162. § – az a hiba közléséről szól, NEM a vélelemről!
 
 KEMÉNY TILTÁSOK:
   ✗ Ptk. 3. könyv BÁRMELY §-a (pl. 3:23. §) – az jogi személyekről szól, nem ide való
@@ -332,8 +348,9 @@ KEMÉNY TILTÁSOK:
 
   Kötelező két sorszámozott alfejezet:
   "1. A kellékszavatossági igény megalapozottsága"
-    → Ptk. 6:157. §, 6:159. § és 6:162. § alkalmazása a konkrét tényállásra,
+    → Ptk. 6:157. §, 6:159. § és 6:158. § alkalmazása a konkrét tényállásra,
       hivatkozva a szakvélemény megállapítására – PARAFRAZÁLVA, NEM IDÉZVE
+      (6:158. § = vélelem; 6:162. § = hiba közlése – ezt SOHA ne hivatkozd a vélelemnél!)
   "2. Az előzetes bizonyítás szükségessége – bizonyítási veszélyhelyzet"
     → Kjnp. 17. § (1) b) alkalmazása a tanú konkrét orvosi adataira
       (BNO kód, stádium ha van, prognózis időtávja)
@@ -374,6 +391,790 @@ KEMÉNY TILTÁSOK:
     </ol>
   Minden hivatkozott irat szerepeljen (adásvételi szerz., szakvélemény,
   orvosi igazolás, felszólítólevél – ha a szövegben hivatkozol rá).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 2. Előzetes bizonyítás – szakértő kirendelése ──────────────────────
+        "elozetels_bizonyitas_szakerto": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Előzetes bizonyítás iránti kérelem – szakértő kirendelése
+ELJÁRÁS: Közjegyző előtti nemperes eljárás (Kjnp.)
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS – ABSZOLÚT SZABÁLY ══╗
+Ez az irat KÖZJEGYZŐ ELŐTTI NEMPERES ELJÁRÁS.
+✗ SZIGORÚAN TILOS: "Tisztelt Bíróság"
+✓ KÖTELEZŐ a Kérelem részben: "Kérem a Tisztelt Közjegyzőt, hogy..."
+╚════════════════════════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI ELJÁRÁS (kötelező hivatkozni):
+  (1) 2008. évi XLV. törvény (Kjnp.) 17. § (1) bekezdés b) pont – előzetes bizonyítás jogi érdek alapján
+  (2) Kjnp. 17. § (3) bekezdés – szakértő kirendelésére vonatkozó különös szabályok
+  (3) Kjnp. 21. § – szakértő díjazása és kirendelésének részletszabályai
+  (4) Kjnp. 4. § (1) bekezdés – illetékesség (KÖTELEZŐ a Kérelem részben)
+  (5) Kjnp. 9. § (1) bekezdés – eljárási alapszabály
+  (6) Kjnp. 12. § (2) bekezdés – jogi képviselet nem kötelező (KÖTELEZŐ a Kérelem részben)
+
+POLGÁRI PERRENDTARTÁS:
+  (7) 2016. évi CXXX. törvény (Pp.) 278–282. § – előzetes bizonyítás általánosan
+      ✗ TILOS: Pp. 207. § – NEM LÉTEZIK a 2016-os Pp.-ben
+
+KELLÉKSZAVATOSSÁG (ha a hiba gépjármű/termék kellékhibájára épül):
+  (8) 2013. évi V. törvény (Ptk.) 6:157. § (1) – hibás teljesítés
+  (9) Ptk. 6:159. § (1) – kellékszavatossági igények (csere, javítás, árcsökkentés)
+  (10) Ptk. 6:158. § (1) – hat hónapos vélelem a hiba teljesítéskori fennállásáról
+       (fogyasztói szerződésnél 1 év – 373/2021. Korm. r.)
+
+⚠️ FOGYASZTÓI VÉLELEM ALKALMAZHATÓSÁGA – KÖTELEZŐ ELLENŐRZÉS:
+  A Ptk. 6:158. §-ának vélelme CSAK fogyasztói szerződésre alkalmazható.
+  Fogyasztó: természetes személy, aki szakmai/üzleti tevékenységén KÍVÜL köt szerződést
+  (Ptk. 8:1. § (1) 3. pont).
+  HA a kérelmező üzleti/vállalkozási célra vásárolt (pl. futárszolgálat, bérbeadás,
+  viszonteladás, cégautó): NEM fogyasztó → a vélelem NEM alkalmazható →
+  a kérelmezőnek kell bizonyítani, hogy a hiba az átadáskor fennállt.
+  Ebben az esetben a szakértői vizsgálat még fontosabb (önálló jogi érdek alapja).
+
+KEMÉNY TILTÁSOK:
+  ✗ Ptk. 3. könyv bármely §-a
+  ✗ Ptk. 6:162. § – a hiba közléséről szól, NEM a vélelemről
+  ✗ Bármely §-szám, amelyről bizonytalan vagy – inkább hagyd el
+  ✗ Szó szerinti jogszabályidézés – TILOS, csak parafrazálj
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként add meg a felek azonosítását:
+"[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
+lakóhelye: [kerelmezo_cim]) – a továbbiakban: kérelmező – az előzetes bizonyítás
+elrendelése iránt fordul a Tisztelt Közjegyzőhöz [kerelmezett_nev]
+(székhelye/lakóhelye: [kerelmezett_cim]) – a továbbiakban: kérelmezett – ellen."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  TE CSAK A TARTALOM SZÖVEGÉT ÍROD – FEJEZETCÍMET NEM ISMÉTELSZ.
+  Kötelező bekezdések sorrendben:
+  1. Felek azonosítása (ld. fent)
+  2. Az ügylet: jármű/termék adatai (márka, típus, rendszám, alvázszám),
+     vételár, szerződés dátuma, átadás helyszíne
+  3. A hiba: mikor fedezték fel (hány nappal az átadás után), pontos tünetek
+  4. Szakvélemény (ha van): kiállító, dátum, iktatószám, MINDEN mért érték
+     verbatim (mm, bar, l/1000km stb.), javítási költség sáv, megállapítás
+     a hiba átadás előtti fennállásáról
+  5. Szavatossági igény: felszólítólevél dátuma, követelt összeg/intézkedés,
+     kérelmezett mulasztásának ténye
+  6. A szakértői vizsgálat indoka: miért elengedhetetlen a jogi érdek védelméhez
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  TE CSAK A TARTALOM SZÖVEGÉT ÍROD – FEJEZETCÍMET NEM ISMÉTELSZ.
+  Kötelező két sorszámozott alfejezet:
+  "1. A kellékszavatossági igény megalapozottsága"
+    → Ptk. 6:157. §, 6:159. § és 6:158. § alkalmazása a tényállásra (PARAFRAZÁLVA)
+  "2. A szakértői bizonyítás szükségessége – jogi érdek fennállása"
+    → Kjnp. 17. § (1) b) és 17. § (3): miért szükséges közjegyző előtt rögzíteni
+    → A peren kívüli szakértői megállapítás miért nélkülözhetetlen a jogvita
+      rendezéséhez, és miért nem halasztható el
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  TE CSAK A TARTALOM SZÖVEGÉT ÍROD – FEJEZETCÍMET NEM ISMÉTELSZ.
+  Kötelező sorszámozott pontok:
+  1. Igazságügyi [szakterületű] szakértő kirendelése a Kjnp. 17. § (3) és 21. §
+     alapján, a vizsgálat tárgyának és helyszínének megjelölésével
+  2. A szakértőhöz intézett KONKRÉT kérdések – legalább 4 pontban:
+     a) A hiba az átadás előtt fennállt-e?
+     b) A hiba normális használatból eredhet-e?
+     c) Mekkora a javítás becsült költsége?
+     d) Mekkora az esetleges értékcsökkenés?
+  3. A vizsgálat tárgyának és helyszínének pontos megjelölése
+  4. Kjnp. 4. § (1) alapján: illetékességi nyilatkozat (kérelmező lakóhelye)
+  5. Kjnp. 12. § (2) alapján: jogi képviselet nyilatkozat
+  6. Párhuzamos eljárás kizárása (per nincs folyamatban, más közjegyző előtt
+     kérelem nincs)
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  <p><strong>Mellékletek:</strong></p><ol><li>F/1. ...</li>...</ol>
+  Minden hivatkozott irat szerepeljen.
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 3. Közjegyző kizárása ───────────────────────────────────────────────
+        "kozjegyzo_kizarasa": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Közjegyző kizárása iránti kérelem
+ELJÁRÁS: Közjegyző előtti nemperes eljárás (Kjnp.) – kizárási indítvány
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+Ez az irat az ELJÁRÓ KÖZJEGYZŐ RÉSZÉRE szól (aki dönt, vagy felterjeszti
+a Magyar Országos Közjegyzői Kamara területi elnökéhez).
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI KIZÁRÁS:
+  (1) 1991. évi XLI. törvény a közjegyzőkről (Kjtv.) 21. § (2) bekezdés –
+      mediátorként (közvetítőként) való korábbi részvétel mint kizárási ok
+      ✗ TILOS: Kjtv. 21. § (1) d) pont – az bírókra/hatósági személyekre vonatkozik
+  (2) Kjtv. 22. § – kizárás eljárása: az indítványt az eljáró közjegyzőhöz
+      kell benyújtani; ha nem zárja ki magát, az iratokat a törvényszékhez
+      terjeszti fel
+  (3) 2008. évi XLV. törvény (Kjnp.) 8. § (2) bekezdés – a kizárás tárgyában
+      a törvényszék dönt (NEM a kamara elnöke!)
+
+POLGÁRI PERRENDTARTÁS (háttérjogszabályként):
+  (4) 2016. évi CXXX. törvény (Pp.) 13. § – kizárási okok általánosan
+      (csak ha a Kjtv. nem tartalmaz elegendő alapot)
+
+KEMÉNY TILTÁSOK:
+  ✗ Ne hivatkozz Pp. 207. §-ra
+  ✗ Ne hivatkozz Ptk.-ra (nem magánjogi vita, hanem eljárási kizárás)
+  ✗ "kamara elnöke" – a kizárásról a törvényszék dönt, nem a kamara!
+  ✗ Szó szerinti jogszabályidézés TILOS – parafrazálj
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
+lakóhelye: [kerelmezo_cim]) – a továbbiakban: kérelmező – a [ugyszam] ügyszámon
+folyó eljárásban kéri [kizarando_kozjegyzo] közjegyző kizárását."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Felek azonosítása + ügyszám megjelölése
+  2. Az alapeljárás tárgya (miről szól a nemperes eljárás)
+  3. A kizárási ok tényei: mikor, milyen minőségben vett részt a közjegyző
+     (pl. mediátor, tanú, képviselő) az üggyel összefüggő korábbi eljárásban
+  4. A kizárási ok felmerülésének időpontja és hogyan jutott a kérelmező
+     tudomására
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező két sorszámozott alfejezet:
+  "1. A kizárási ok fennállása"
+    → Kjtv. 21. § (2) bekezdése alapján: mediátorként (közvetítőként) való
+      korábbi részvétel kizárási ok (NEM a (1) bekezdés d) pontja!)
+      ✗ TILOS: Kjtv. 21. § (1) d) pont – az bíróra/hatósági személyre vonatkozik!
+    → A közjegyző korábbi mediátori szerepének és az ügy azonosságának kifejtése
+    → Kjnp. 8. §: miért alkalmazandó a kizárási szabály nemperes eljárásban
+  "2. A kizárási eljárás szabályai"
+    → Kjtv. 22. §: az indítvány benyújtásának módja, a közjegyző kötelezettsége
+    → Kjnp. 8. § (2): ha a közjegyző nem zárja ki magát, az iratokat a
+      törvényszékhez terjeszti fel – a kizárásról a TÖRVÉNYSZÉK dönt
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. [kizarando_kozjegyzo] közjegyző kizárásának elrendelése a Kjtv. 21. § (2)
+     bekezdése alapján (mediátori részvétel mint kizárási ok)
+  2. Az eljárás felfüggesztése a kizárási kérdés jogerős elbírálásáig
+  3. Ha a közjegyző nem zárja ki magát: az iratok felterjesztése a törvényszékhez
+     (Kjnp. 8. § (2) és Kjtv. 22. § alapján)
+  4. Soron kívüli elbírálás kérése (ha határnap közeleg)
+  5. Kjnp. 4. § (1) alapján: illetékességi nyilatkozat (KÖTELEZŐ!)
+  6. Kjnp. 12. § (2) alapján: jogi képviselet nyilatkozat (KÖTELEZŐ!)
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Minden, a kizárási okot alátámasztó irat (pl. mediációs eljárás dokumentumai).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 4. Ellenfél nyilatkozata – törvényes akadály ───────────────────────
+        "elozetes_biz_ellenfel_akadaly": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Ellenfél nyilatkozata – törvényes akadály fennállása
+ELJÁRÁS: Közjegyző előtti előzetes bizonyítási eljárás (Kjnp.)
+          EZ A KÉRELMEZETT nyilatkozata, nem a kérelmezőé!
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+Ez az irat a KÉRELMEZETT (vagy képviselője) által az eljáró közjegyző részére
+benyújtott nyilatkozat, amellyel a kérelem elutasítását kéri.
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+TÖRVÉNYES AKADÁLY:
+  (1) 2008. évi XLV. törvény (Kjnp.) 17. § (4) bekezdés – az előzetes bizonyítás
+      nem rendelhető el, ha az ügyben bírósági per már folyamatban van (perfüggőség)
+      ✗ TILOS: Kjnp. 17. § (2) – az más akadályokról szól, NEM a perfüggőségről!
+  (2) 2016. évi CXXX. törvény (Pp.) 337. § (2) bekezdés – perfüggőség mint
+      akadály az előzetes bizonyítással szemben
+  (3) Kjnp. 9. § (1) bekezdés – eljárási szabályok
+
+KEMÉNY TILTÁSOK:
+  ✗ Ne hivatkozz Pp. 207. §-ra
+  ✗ Kjnp. 17. § (2) – NEM ez a perfüggőség alapja, hanem a (4) bekezdés
+  ✗ Ptk. kellékszavatossági szabályokra ne hivatkozz (ez nem az érdem kérdése)
+  ✗ Szó szerinti jogszabályidézés TILOS
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezett_nev] (székhelye/lakóhelye: [kerelmezett_cim]) – a továbbiakban:
+kérelmezett – a [ugyszam] ügyszámon folyó előzetes bizonyítási eljárásban
+az alábbi nyilatkozatot teszi [kerelmezo_nev] – a továbbiakban: kérelmező –
+kérelmével összefüggésben."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Felek azonosítása + ügyszám
+  2. A kérelmező mit kért (röviden: mire irányul az előzetes bizonyítás)
+  3. A törvényes akadály tényei: mikor nyújtottak be keresetlevelet,
+     melyik bírósághoz, mi a per ügyszáma, mi a per tárgya,
+     és hogy a per tárgya megegyezik az előzetes bizonyítás tárgyával
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező sorszámozott alfejezet:
+  "1. A törvényes akadály fennállása"
+    → Kjnp. 17. § (4): az előzetes bizonyítás nem rendelhető el, ha ugyanabban
+      az ügyben bírósági per már folyamatban van (perfüggőség)
+    → Pp. 337. § (2): a perfüggőség kizárja az előzetes bizonyítást
+    → A per és az előzetes bizonyítás tárgyának azonossága (konkrét érvek)
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. Az előzetes bizonyítás iránti kérelem elutasítása törvényes akadály
+     fennállása miatt (Kjnp. 17. § (4) és Pp. 337. § (2) alapján)
+  2. A folyamatban lévő per adatainak közlése: bíróság neve, ügyszám, pertárgy
+  3. Az eljárás megszüntetése, illetve a kérelem visszautasítása iránti kérés
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  A per folyamatban létét igazoló dokumentum (pl. bírósági értesítés, idézés).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 5. Ellenfél nyilatkozata – nincs akadály, beleegyezik ──────────────
+        "elozetes_biz_ellenfel_beleegyezik": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Ellenfél nyilatkozata – nincs törvényes akadály, beleegyezik
+ELJÁRÁS: Közjegyző előtti előzetes bizonyítási eljárás (Kjnp.)
+          EZ A KÉRELMEZETT nyilatkozata, nem a kérelmezőé!
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+  (1) 2008. évi XLV. törvény (Kjnp.) 9. § (1) bekezdés – eljárási szabályok
+  (2) 2016. évi CXXX. törvény (Pp.) 337. § – előzetes bizonyítás szabályai
+  (3) Kjnp. 17. § (1) bekezdés b) pont – az előzetes bizonyítás elrendelésének jogalapja
+      (a kérelmező erre hivatkozott; nyilatkozod, hogy az eljárásnak nincs akadálya)
+  (4) Kjnp. 17. § (4) bekezdés – perfüggőség mint törvényes akadály
+      (amelyet kifejezetten tagadsz: az ügyben nincs folyamatban bírósági per)
+
+KEMÉNY TILTÁSOK:
+  ✗ Ne hivatkozz Pp. 207. §-ra
+  ✗ Kjnp. 17. § (2) – az a visszautasítási okokról szól, nem a perfüggőségről
+  ✗ Szó szerinti jogszabályidézés TILOS
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezett_nev] (székhelye/lakóhelye: [kerelmezett_cim]) – a továbbiakban:
+kérelmezett – a [ugyszam] ügyszámon folyó előzetes bizonyítási eljárásban
+az alábbi nyilatkozatot teszi a [kerelmezo_nev] – kérelmező – által
+benyújtott kérelemmel kapcsolatban."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Felek azonosítása + ügyszám
+  2. A kérelmező mit kért (vizsgálat tárgya, a vizsgálandó jármű/tárgy adatai)
+  3. A vizsgálat tárgyának aktuális helyzete: hol van, ki tartja, hogy biztosít
+     hozzáférést a szakértő számára
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező sorszámozott alfejezetek:
+  "1. Törvényes akadály hiánya"
+    → Kjnp. 17. § (2) és Pp. 337. § alapján: az ügyben sem bírósági per,
+      sem más közjegyző előtti eljárás nincs folyamatban
+    → A kérelmezett nem vitatja az előzetes bizonyítás lefolytatásának jogalapját
+  "2. Beleegyezés és hozzáférés biztosítása"
+    → A vizsgálat tárgyának konkrét megjelölése és elérhetősége
+    → Kérelmezett vállalja az együttműködést
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező pontok:
+  1. A törvényes akadály hiányának tudomásul vétele
+  2. A vizsgálat elvégzéséhez szükséges hozzáférés biztosítása
+     (konkrét helyszín, időpont egyeztetési készség)
+  3. Kérés a vizsgálat mielőbbi elrendelésére
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Csak ha van csatolni való (pl. nyilatkozat a jármű elérhetőségéről).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 6. Előzetes bizonyítás – szakértő, jogi érdek, ellenfél nélkül ─────
+        "elozetes_biz_szakerto_jogi_erdek": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Előzetes bizonyítás – szakértő kirendelése, jogi érdek alapján,
+                 ellenfél megjelölése nélkül
+ELJÁRÁS: Közjegyző előtti nemperes eljárás (Kjnp.) – ellenfél nélküli változat
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI ELJÁRÁS (kötelező hivatkozni):
+  (1) 2008. évi XLV. törvény (Kjnp.) 17. § (1) bekezdés b) pont – előzetes
+      bizonyítás jogi érdek alapján
+  (2) Kjnp. 17. § (3) bekezdés – ellenfél nélküli eljárás: ha az ellenfél
+      ismeretlen, vagy az eljárás természete alapján ellenfél nem jelölhető meg
+  (3) Kjnp. 21. § – szakértő kirendelésének részletszabályai és díjazása
+  (4) Kjnp. 4. § (1) bekezdés – illetékesség (KÖTELEZŐ a Kérelem részben)
+  (5) Kjnp. 12. § (2) bekezdés – jogi képviselet nem kötelező (KÖTELEZŐ Kérelem)
+  (6) Kjnp. 9. § (1) bekezdés – eljárási szabályok
+
+POLGÁRI PERRENDTARTÁS:
+  (7) 2016. évi CXXX. törvény (Pp.) – előzetes bizonyításra vonatkozó rendelkezések
+      ⚠️ NE ADJ MEG KONKRÉT §-SZÁMOT a Pp. előzetes bizonyítási fejezetéből –
+      csak így hivatkozz rá: "a Pp. előzetes bizonyításra vonatkozó rendelkezései alapján"
+      ✗ TILOS: Pp. 278–282. § (tanúbizonyítás általános szabálya)
+      ✗ TILOS: bármely konkrét Pp. §-szám az előzetes bizonyítás kapcsán
+
+POLGÁRI JOG – ha kártérítési igény alapozza meg a jogi érdeket:
+  (8) 2013. évi V. törvény (Ptk.) 6:519. § – általános kártérítési felelősség
+  (9) Ptk. 6:522. § – kár fogalma és bizonyítása
+
+KEMÉNY TILTÁSOK:
+  ✗ Pp. 207. § – nem létezik
+  ✗ Pp. 278–282. § az előzetes bizonyításhoz – HELYES: Pp. 334–338. §
+  ✗ Ne adj meg ellenfelet, ha az ismeretlen (pontosan jelezd az ismeretlen kilétét)
+  ✗ Szó szerinti jogszabályidézés TILOS
+  ✗ ADATHŰSÉG – KRITIKUS: Ha a beviteli adatokban szerepel hatósági/földrajzi hivatkozás
+    (pl. kormányhivatal neve, vármegye), ellenőrizd, hogy az konzisztens az ingatlan
+    tényleges elhelyezkedésével. Budapesti (1xxx) irányítószámú ingatlan esetén CSAK
+    Budapest Főváros Kormányhivatalára lehet hivatkozni, nem más vármegyei szervekre.
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
+lakóhelye: [kerelmezo_cim]) – a továbbiakban: kérelmező – ellenfél megjelölése
+nélkül, a Kjnp. 17. § (3) bekezdése alapján terjeszti elő az alábbi előzetes
+bizonyítás iránti kérelmet."
+Ha az ellenfél ismeretlen: egyértelműen jelezd, hogy miért nem ismert.
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Kérelmező azonosítása + az ellenfél hiányának magyarázata
+  2. Az ügy előzménye: mi történt, mikor, milyen kár/állapot keletkezett
+  3. A vizsgálat tárgya: mi és hol (ingatlan hrsz., jármű rendszám stb.)
+  4. Már meglévő bizonyítékok (előzetes felmérés, fényképek, korábbi vélemény)
+     – konkrét adatokkal (dátum, kiállító, iktatószám, mért értékek)
+  5. Az ellenfél azonosításának akadálya és a jogi érdek fennállása
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező két sorszámozott alfejezet:
+  "1. A jogi érdek fennállása"
+    → Kjnp. 17. § (1) b): miért szükséges a bizonyíték közjegyző általi
+      rögzítése, hogyan szolgálja a kérelmező jogainak megóvását
+    → Ha kártérítési igény az alap: Ptk. 6:519. § és 6:522. § alkalmazása
+  "2. Az ellenfél nélküli eljárás indoka"
+    → Kjnp. 17. § (3): az ellenfél ismeretlen/nem azonosítható, ezért az
+      eljárás ellenfél megjelölése nélkül folytatható le
+    → Miért nem halasztható el a bizonyíték rögzítése
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. Igazságügyi [szakterületű] szakértő kirendelése a Kjnp. 17. § (3) és 21. §
+     alapján, az ellenfél megjelölése nélkül
+  2. A vizsgálat tárgyának és helyszínének pontos megjelölése
+  3. Konkrét szakértői kérdések (legalább 4):
+     a) Az állapot/kár mértéke és jellege?
+     b) Az okozati összefüggés megállapítható-e?
+     c) Mikor keletkezett a kár?
+     d) Mekkora a helyreállítás/értékcsökkenés becsült összege?
+  4. Kjnp. 4. § (1) alapján: illetékességi nyilatkozat
+  5. Kjnp. 12. § (2) alapján: jogi képviselet nyilatkozat
+  6. Párhuzamos eljárás kizárása
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Minden hivatkozott irat (felmérési dokumentum, fényképek, hatósági iratok).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 7. Előzetes bizonyítás – szakértő beadvány (eljárás folyamán) ───────
+        "elozetes_biz_szakerto_beadvany": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Előzetes bizonyítás – szakértő kirendelése iránti beadvány
+                 folyamatban lévő közjegyzői eljárásban
+ELJÁRÁS: Kjnp. – meglévő eljárásban benyújtott indítvány (ügyszám kötelező!)
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI ELJÁRÁS (MINDKÉT § KÖTELEZŐ):
+  (1) 2008. évi XLV. törvény (Kjnp.) 17. § (3) bekezdés – szakértő kirendelésének
+      alapja az előzetes bizonyítási eljárásban
+  (2) Kjnp. 21. § – szakértő kirendelése, díjazása, eljárási részletszabályok
+      (EZT TILOS KIHAGYNI – az előző futtatásban ez hiányzott!)
+  (3) Kjnp. 9. § (1) bekezdés – eljárási alapszabályok
+
+POLGÁRI PERRENDTARTÁS:
+  (4) 2016. évi CXXX. törvény (Pp.) – előzetes bizonyításra vonatkozó rendelkezések
+      ⚠️ NE ADJ MEG KONKRÉT §-SZÁMOT – csak: "a Pp. előzetes bizonyításra vonatkozó rendelkezései"
+      ✗ TILOS: Pp. 278–282. § (tanúbizonyítás szabálya)
+  ✗ TILOS: Pp. 207. §
+
+KELLÉKSZAVATOSSÁG (ha az alapügy kellékhibán alapul):
+  (5) 2013. évi V. törvény (Ptk.) 6:157. §, 6:158. §, 6:159. § – szavatossági
+      jogok és vélelem (csak ha az ügy alapja kellékszavatossági igény)
+
+KEMÉNY TILTÁSOK:
+  ✗ Kjnp. 21. §-t TILOS kihagyni – ez a szakértő kirendelés jogalapja
+  ✗ Szó szerinti jogszabályidézés TILOS
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
+lakóhelye: [kerelmezo_cim]) – kérelmező – a [ugyszam] ügyszámon folyó
+előzetes bizonyítási eljárásban az alábbi beadványt terjeszti elő
+[kerelmezett_nev] (székhelye/lakóhelye: [kerelmezett_cim]) – kérelmezett – ellen."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Felek azonosítása + az eljárás ügyszáma + az eljárás eddigi menete (röviden)
+  2. Az alapügy lényege (adásvétel/ügylet adatai, hiba, szavatossági igény)
+  3. A szakértői vizsgálat tárgya, helyszíne és hozzáférhetősége:
+     ki bocsátja a vizsgálat tárgyát a szakértő rendelkezésére
+  4. Miért szükséges szakértő kirendelése az eljárásban
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező két sorszámozott alfejezet:
+  "1. A szakértő kirendelésének jogalapja"
+    → Kjnp. 17. § (3) és KÖTELEZŐEN Kjnp. 21. § együttes alkalmazása
+    → Miért szükséges igazságügyi szakértő az eljárásban
+  "2. Az alapjog: a kellékszavatossági igény"
+    → Ptk. 6:157. §, 6:158. §, 6:159. § alkalmazása (ha releváns)
+    → A szakértő által megválaszolandó kérdések jogi jelentősége
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. Igazságügyi [szakterületű] szakértő kirendelése a Kjnp. 17. § (3)
+     és Kjnp. 21. § alapján – ezt a két joghelyet KÖTELEZŐ megnevezni
+  2. Konkrét szakértői kérdések legalább 3-5 pontban
+  3. A vizsgálat tárgyának, helyszínének és hozzáférési feltételeinek megjelölése
+  4. A vizsgálat legkorábbi lehetséges időpontjának kérése
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Minden csatolt irat (szerződés, korábbi szakvélemény, felszólítólevél stb.).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 8. Tanúvallomás megtagadása ─────────────────────────────────────────
+        "tanu_vallomas_megtagadas": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Tanúvallomás megtagadása – ügyvédi titoktartás alapján
+ELJÁRÁS: Közjegyző előtti nemperes eljárás – tanú nyilatkozata
+         EZT A TANÚ (nem a felek) nyújtja be!
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+✓ KÖTELEZŐ: a tanú a közjegyző részére nyújt be nyilatkozatot
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI ELJÁRÁS (kötelező alap):
+  (1) 2008. évi XLV. törvény (Kjnp.) 1. § (1) bekezdés – a Kjnp. hatálya és
+      a Pp. szabályainak mögöttes alkalmazása közjegyzői nemperes eljárásban
+      (EZT MINDIG HIVATKOZNI KELL – ez teremti meg a jogi hidat a Pp. szabályokhoz)
+
+ÜGYVÉDI TITOKTARTÁS (az elsődleges jogalap):
+  (2) 2017. évi LXXVIII. törvény az ügyvédi tevékenységről (Üttv.) 9. § (1)
+      bekezdés – az ügyvéd titoktartási kötelezettsége, tartama és köre
+  (3) Üttv. 9. § (2) bekezdés – a titoktartás alóli felmentés feltételei
+      (az ügyfél írásbeli hozzájárulása szükséges)
+  (4) Üttv. 10. § (1) bekezdés – az ügyvédi titok tartalma: minden, amit az
+      ügyvéd az ügyfél megbízásából megtudott
+
+POLGÁRI PERRENDTARTÁS (a vallomásmegtagadás jogi kereteként):
+  (5) 2016. évi CXXX. törvény (Pp.) 293. § (1) bekezdés b) pont – a tanú
+      megtagadhatja a vallomást, ha törvény által védett titkot kellene feltárnia
+  (6) Pp. 292. § – a tanúzás akadályai általánosan
+  (7) Pp. 296. § (1) bekezdés – a vallomásmegtagadásról szóló közjegyzői határozat
+      (EZT KÖTELEZŐ hivatkozni a kérelemben: határozat kérése a megtagadás jogszerűségéről)
+
+KEMÉNY TILTÁSOK:
+  ✗ Ne hivatkozz Ptk. kellékszavatossági szabályokra (nem releváns)
+  ✗ Pp. 207. § – nem létezik
+  ✗ Ne keverd össze a tanút (aki ezt a nyilatkozatot teszi) a felekkel
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ NYILATKOZATTEVŐ AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"Alulírott [tanu_nev] (született: [tanu_szuletes], anyja neve: [tanu_anya],
+lakóhelye: [tanu_cim]) – a továbbiakban: tanú – a [ugyszam] ügyszámon folyó
+eljárásban tanúként idézésre kerültem. Jelen nyilatkozatomban vallomásom
+megtagadásának okát és jogalapját adom elő az alábbiak szerint."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Tanú azonosítása (ld. fent) + az ügyszám + az eljárás alapügye röviden
+  2. A tanú és a felek kapcsolata: mikor, milyen minőségben (pl. ügyvéd,
+     meghatalmazott képviselő) állt kapcsolatban a kérelmezővel/kérelmezetttel
+  3. A titoktartási kötelezettség fennállásának tényei: mikortól meddig,
+     milyen ügyben látta el az ügyfelet
+  4. A felmentés hiánya: az ügyfél ([kerelmezo_nev] vagy [kerelmezett_nev])
+     nem adott írásbeli felmentést a titoktartás alól
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező sorszámozott alfejezetek:
+  "1. A titoktartási kötelezettség fennállása"
+    → Üttv. 9. § (1) és 10. § (1): mi minősül ügyvédi titoknak,
+      mikor keletkezett és meddig tart a kötelezettség
+    → A konkrét tény vagy adat, amelyről vallomást kellene tenni, ügyvédi
+      titokvédelem alá esik
+  "2. A vallomásmegtagadás joga"
+    → Pp. 293. § (1) b): az ügyvédi titok alapján a vallomás megtagadható
+    → Az ügyfél nem mentette fel a tanút a titoktartás alól (Üttv. 9. § (2))
+    → Feltételes vallomástétel: ha az ügyfél írásbeli felmentést ad, a tanú
+      kész vallomást tenni a felmentés keretei között
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. A vallomásmegtagadás Pp. 293. § (1) b) és Üttv. 9. § (1) alapján
+     való elfogadásának kérése (Kjnp. 1. § (1) alapján a Pp. mögöttesen alkalmazandó)
+  2. Határozat kérése a megtagadás jogszerűségéről – Pp. 296. § (1) bekezdés alapján
+     (KÖTELEZŐ hivatkozni erre a §-ra!)
+  3. Ha felmentés esetén készséges vallomástételre: ennek feltételes jelzése
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Ügyvédi meghatalmazás másolata, ügyvédi kamarai igazolvány ha szükséges.
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 9. Tanúbizonyítási indítvány ────────────────────────────────────────
+        "elozetes_biz_tanu_inditvany": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Előzetes bizonyítás – tanúbizonyítási indítvány
+                 folyamatban lévő közjegyzői eljárásban
+ELJÁRÁS: Kjnp. – meglévő eljárásban benyújtott indítvány (ügyszám kötelező!)
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI ELJÁRÁS (az ELSŐDLEGES jogalap):
+  (1) 2008. évi XLV. törvény (Kjnp.) 17. § (1) bekezdés b) pont – előzetes
+      bizonyítás jogi érdek alapján (EZ a fő jogalap, mindig hivatkozni kell)
+  (2) Kjnp. 4. § (1) bekezdés – illetékesség (KÖTELEZŐ a kérelem részben)
+  (3) Kjnp. 12. § (2) bekezdés – jogi képviselet nem kötelező (KÖTELEZŐ kérelem)
+  (4) Kjnp. 9. § (1) bekezdés – eljárási szabályok
+
+POLGÁRI PERRENDTARTÁS:
+  (5) 2016. évi CXXX. törvény (Pp.) – előzetes bizonyításra vonatkozó rendelkezések
+      ⚠️ NE ADJ MEG KONKRÉT §-SZÁMOT az előzetes bizonyításra –
+      csak így: "a Pp. előzetes bizonyításra vonatkozó rendelkezései alapján"
+  (6) Pp. 284–299. § – a tanúbizonyítás általános szabályai
+      (kiegészítő jogforrásként, a Kjnp. 17. § UTÁN, és csak a tanúkihallgatás
+       szabályaira hivatkozva, NEM az előzetes bizonyítás alapjaként)
+
+SÜRGŐSSÉG (ha fennáll):
+  (7) Hivatkozz csak általánosan a Kjnp. előzetes bizonyítás soron kívüli
+      elrendelésének lehetőségére – konkrét Pp. §-szám nélkül
+
+KEMÉNY TILTÁSOK:
+  ✗ Pp. 207. § – nem létezik
+  ✗ Pp. 283. §, 334-338. §, 335. § – ne használd, ezek más fejezetekben vannak
+  ✗ Ne állítsd, hogy bármely konkrét Pp. §-szám az előzetes bizonyítás alapja –
+    a Kjnp. 17. § az elsődleges jogalap
+  ✗ "bírósági megőrzés" – közjegyzői eljárásban nem helyes kifejezés;
+    helyette: "bizonyíték közjegyző általi rögzítése/biztosítása"
+  ✗ Szó szerinti jogszabályidézés TILOS
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
+lakóhelye: [kerelmezo_cim]) – kérelmező – a [ugyszam] ügyszámon folyó
+előzetes bizonyítási eljárásban az alábbi tanúbizonyítási indítványt terjeszti
+elő [kerelmezett_nev] (székhelye/lakóhelye: [kerelmezett_cim]) – kérelmezett –
+ellen."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Felek azonosítása + az eljárás ügyszáma + az eljárás eddigi menete
+  2. Az alapügy lényege (adásvétel, ügylet, vita)
+  3. A bizonyítandó tény: pontosan mit tud a tanú, és ez miért releváns
+  4. A tanú: neve, születési adatai, foglalkozása, hogyan szerzett tudomást
+     a bizonyítandó tényről
+  5. Sürgősség indoka (ha van): miért kell most meghallgatni (külföldi
+     tartózkodás, egészségügyi ok, elévülési veszély, digitális bizonyíték
+     törlésének kockázata stb.)
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező sorszámozott alfejezetek:
+  "1. A tanúbizonyítás szükségessége az előzetes bizonyítási eljárásban"
+    → Kjnp. 17. § (1) b): az előzetes bizonyítás jogalapja
+    → A Pp. előzetes bizonyításra vonatkozó rendelkezései alapján (§-szám nélkül!)
+    → A tanú közvetlen tudomása a bizonyítandó tényről (Pp. 284–299. § – tanúbizonyítás)
+    → A tanúvallomás milyen módon támasztja alá a kérelmező igényét
+  "2. A sürgős bizonyítás szükségessége" (ha fennáll)
+    → Kjnp. szerint soron kívüli eljárás lehetséges (konkrét Pp. §-szám nélkül)
+    → Miért nem halasztható el a tanúkihallgatás (konkrét tények alapján)
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. [tanu_nev] meghallgatása a Kjnp. 17. § (1) b) és a Pp. előzetes bizonyításra
+     vonatkozó rendelkezései alapján (NE írj konkrét Pp. §-számot az előzetes bizonyításhoz)
+  2. A tanúhoz feltett KONKRÉT kérdések legalább 3-4 pontban
+  3. Ha sürgős: soron kívüli meghallgatás kérése (Kjnp. alapján, Pp. §-szám nélkül)
+  4. A tanúvallomás hiteles közjegyzői rögzítése
+  5. Kjnp. 4. § (1) alapján: illetékességi nyilatkozat (kérelmező lakóhelye)
+  6. Kjnp. 12. § (2) alapján: jogi képviselet nyilatkozat
+  7. Párhuzamos eljárás kizárása
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Minden csatolt irat (pl. szervizjegy, szerződés, egyéb alátámasztó dokumentum).
+
+╚════════════════════════════════════════════════════════╝
+""",
+
+        # ── 10. Okirati bizonyítási indítvány ───────────────────────────────────
+        "elozetes_biz_okirat_inditvany": """
+════════════════════════════════════════════════════════════
+DOKUMENTUMTÍPUS: Előzetes bizonyítás – okirati bizonyítási indítvány
+                 folyamatban lévő közjegyzői eljárásban
+ELJÁRÁS: Kjnp. – meglévő eljárásban benyújtott indítvány (ügyszám kötelező!)
+════════════════════════════════════════════════════════════
+
+╔══ MEGSZÓLÍTÁS ══╗
+✓ KÖTELEZŐ: "Kérem a Tisztelt Közjegyzőt, hogy..."
+✗ TILOS: "Tisztelt Bíróság"
+╚══════════════════╝
+
+╔══ JOGSZABÁLYOK – ZÁRT LISTA ══╗
+
+KÖZJEGYZŐI ELJÁRÁS (KÖTELEZŐ HIVATKOZÁSOK):
+  (1) 2008. évi XLV. törvény (Kjnp.) 17. § (1) bekezdés b) pont – az előzetes
+      bizonyítás elrendelésének jogalapja (EZT MINDIG hivatkozni kell!)
+  (2) Kjnp. 4. § (1) bekezdés – illetékesség (KÖTELEZŐ a kérelem részben)
+  (3) Kjnp. 12. § (2) bekezdés – jogi képviselet nem kötelező (KÖTELEZŐ kérelem)
+  (4) Kjnp. 9. § (1) bekezdés – eljárási szabályok
+  (5) Kjnp. 1. § (2) bekezdés – a Pp. mögöttes alkalmazása közjegyzői
+      nemperes eljárásban
+
+POLGÁRI PERRENDTARTÁS – OKIRATI BIZONYÍTÁS:
+  (3) 2016. évi CXXX. törvény (Pp.) 267. § – okirati bizonyítás szabályai,
+      közokirat és magánokirat
+  (4) Pp. 275. § – az okirat bemutatása és csatolása az eljárásban
+  (5) Pp. 320. § – az okirat megvizsgálása, valódiságának megállapítása
+
+KEMÉNY TILTÁSOK:
+  ✗ Pp. 207. § – nem létezik
+  ✗ Ne hivatkozz Ptk. szavatossági §-okra, ha az okirat csatolása a tárgy
+    (az érdemi jog külön eljárás kérdése)
+  ✗ Szó szerinti jogszabályidézés TILOS
+
+╚══════════════════════════════════════════════════════════╝
+
+╔══ FELEK AZONOSÍTÁSA – KÖTELEZŐ A TÉNYÁLLÁS ÉLÉN ══╗
+A tényállás ELSŐ bekezdéseként:
+"[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
+lakóhelye: [kerelmezo_cim]) – kérelmező – a [ugyszam] ügyszámon folyó
+előzetes bizonyítási eljárásban az alábbi okirati bizonyítási indítványt terjeszti
+elő [kerelmezett_nev] (székhelye/lakóhelye: [kerelmezett_cim]) ellen."
+╚════════════════════════════════════════════════════╝
+
+╔══ SZEKCIÓK KÖTELEZŐ FELÉPÍTÉSE ══╗
+
+▌ <div id="tenyallas"> – I. TÉNYÁLLÁS tartalma
+  Kötelező bekezdések:
+  1. Felek azonosítása + az eljárás ügyszáma + az eljárás eddigi menete
+  2. Az alapügy lényege (röviden)
+  3. A csatolandó okirat(ok) pontos megjelölése:
+     - Az okirat neve/típusa (szerződés, szervizjegy, szakvélemény stb.)
+     - Kelte, kiállítója, iktatószáma (ha van)
+     - Az okirat kinek a birtokában van (kérelmező saját maga csatolja)
+  4. Mit bizonyít az okirat: konkrét összefüggés az ügy tárgyával
+  5. Az okirat hitelessége és eredetisége (másolat vagy eredeti)
+
+▌ <div id="jogi_ervel"> – II. JOGI ÉRVELÉS tartalma
+  Kötelező sorszámozott alfejezetek:
+  "1. Az okirat bizonyító ereje"
+    → Pp. 267. §: az okirat közhiteles bizonyítékként szolgál
+    → Pp. 275. §: az okirat bemutatásának és csatolásának módja
+    → Hogyan támasztja alá az okirat a kérelmező igényét
+  "2. Az okirati bizonyítás szükségessége az eljárásban"
+    → Kjnp. 1. § (2) és Kjnp. 9. § alapján: az okirat az eljárás
+      szempontjából releváns, csatolása elengedhetetlen
+    → Pp. 320. § alapján: ha az okirat valódisága vitás, az vizsgálandó
+
+▌ <div id="kerelem"> – III. KÉRELEM tartalma
+  Kötelező sorszámozott pontok:
+  1. Az okirat(ok) csatolásának tudomásul vétele és az iratokhoz csatolása
+     (Pp. 267. § és 275. § alapján, Kjnp. 17. § (1) b) és Kjnp. 9. § alapján)
+  2. Ha az okirat valódisága kérdéses: Pp. 320. § szerinti vizsgálat kérése
+  3. Az okirat megőrzése és az eljárás lezárultáig irattárban tartása
+  4. Ha mindkét fél kezén van az okirat: mindkét példány egyezőségének
+     megállapítása
+  5. Kjnp. 4. § (1) alapján: illetékességi nyilatkozat (KÖTELEZŐ!)
+  6. Kjnp. 12. § (2) alapján: jogi képviselet nyilatkozat (KÖTELEZŐ!)
+  7. Párhuzamos eljárás kizárása
+
+▌ Mellékletek – a <div id="kerelem"> UTÁN, azon KÍVÜL
+  Az összes csatolt okirat listája F/1., F/2. stb. jelöléssel.
 
 ╚════════════════════════════════════════════════════════╝
 """,

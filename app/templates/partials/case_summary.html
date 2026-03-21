@@ -1,0 +1,28 @@
+<div id="case-summary-section">
+  <div class="flex items-center justify-between mb-2">
+    <h3 class="font-semibold">Ügy összefoglaló</h3>
+    <div class="flex items-center gap-2">
+      {% if case.summary_is_stale %}
+        <span class="badge badge-warning badge-sm">Elavult</span>
+      {% endif %}
+      <span class="htmx-indicator loading loading-spinner loading-xs"></span>
+      <button
+        class="btn btn-outline btn-xs"
+        hx-post="/cases/{{ case.id }}/summary"
+        hx-target="#case-summary-section"
+        hx-swap="outerHTML"
+        hx-indicator=".htmx-indicator"
+      >
+        {% if case.case_summary %}Frissítés{% else %}Generálás{% endif %}
+      </button>
+    </div>
+  </div>
+  {% if case.case_summary %}
+    <p class="text-sm text-base-content/80 whitespace-pre-wrap">{{ case.case_summary }}</p>
+    <p class="text-xs text-base-content/40 mt-2">
+      Frissítve: {{ case.case_summary_updated_at.strftime('%Y.%m.%d %H:%M') if case.case_summary_updated_at else '–' }}
+    </p>
+  {% else %}
+    <p class="text-sm text-base-content/50 italic">Összefoglaló még nem készült.</p>
+  {% endif %}
+</div>

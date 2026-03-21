@@ -36,3 +36,12 @@ def get_db():
 def init_db():
     from app.models import case, conversation, document, extracted_field, document_template, generated_document  # noqa: F401
     Base.metadata.create_all(bind=engine)
+
+    from sqlalchemy import text, inspect as sa_inspect
+    with engine.connect() as conn:
+        cols = [c["name"] for c in sa_inspect(engine).get_columns("cases")]
+        if "case_summary" not in cols:
+            conn.execute(text("ALTER TABLE cases ADD COLUMN case_summary TEXT"))
+        if "case_summary_updated_at" not in cols:
+            conn.execute(text("ALTER TABLE cases ADD COLUMN case_summary_updated_at DATETIME"))
+        conn.commit()
