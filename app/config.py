@@ -8,7 +8,8 @@ class Settings(BaseSettings):
 
     google_api_key: str = ""
     google_api_keys: str = ""  # Vesszővel elválasztott kulcsok, ha több van: "key1,key2,key3"
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_fast_model: str = "gemini-2.0-flash"  # Prelim questions, validation – magasabb free-tier limit
 
     documents_path: str = "./documents"
     database_path: str = "./data/onlab.db"
