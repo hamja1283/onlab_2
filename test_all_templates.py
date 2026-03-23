@@ -725,9 +725,15 @@ Az alábbi HTML formátumú jogi dokumentumot értékeld 0–100 pontos skálán
    - Helyes de hiányos érvelés (pl. csak az egyik jogalap szerepel): -5 pont/db
 
 4. FORMAI MEGFELELÉS (25 pont)
+   FONTOS előzetes megjegyzések:
+   - A szóközös ezres tagolás (pl. "3 800 000 Ft", "410 000 Ft") HELYES magyar szabvány – NE vond le!
+     Csak a pontos tagolás (pl. "3.800.000 Ft") helytelen.
+   - A dokumentum végén, a kérelem rész UTÁN elhelyezett kötelező jogi nyilatkozatok (illetékesség,
+     jogi képviselet, párhuzamos eljárás kizárása) MINDIG első személyben állnak – ez jogilag helyes,
+     NE vond le érte pontot a tényállás/érvelés személyrag-szabálya alapján.
    LEVONÁSOK:
-   - Pontos ezres tagolás (1.500.000 Ft szóköz helyett): -5 pont
-   - Első/második személyű tényállás vagy jogi érvelés: -6 pont
+   - Pontos (.) ezres tagolás a törzsszövegben (pl. "3.800.000 Ft"): -5 pont
+   - Első/második személyű tényállás vagy jogi érvelés (a kötelező nyilatkozatokon kívül): -6 pont
    - Hiányzó kötelező strukturális elem (pl. nincs mellékletjegyzék, nincs aláírásblokk): -5 pont/db
    - Fejlécben hiányzó kötelező adat (közjegyző neve/cím, ügyszám ha kell): -4 pont/db
    - Helytelen fejezet- vagy alfejezetszámozás: -3 pont
@@ -816,9 +822,12 @@ def evaluate_as_lawyer(html: str, template_display_name: str, required_elements:
         required_elements_list=req_list,
         html=html[:10000],
     )
-    response = llm._generate(
+    response = llm._generate_fast(
         prompt,
-        generation_config=genai.GenerationConfig(response_mime_type="application/json"),
+        generation_config=genai.GenerationConfig(
+            response_mime_type="application/json",
+            temperature=0.0,
+        ),
     )
     raw = response.text.strip()
     if raw.startswith("```"):

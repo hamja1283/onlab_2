@@ -66,6 +66,17 @@ class LLMService(ABC):
         ...
 
     @abstractmethod
+    def analyze_case(
+        self,
+        form_data: dict,
+        qa: dict,
+        extra: str,
+        template_type: str,
+    ) -> str:
+        """Jogi előelemzés: fogyasztói státusz, alkalmazandó §-ok, kulcstények."""
+        ...
+
+    @abstractmethod
     def refine_document(self, doc_html: str, comment: str) -> str:
         """Dokumentum finomítása megjegyzés alapján, HTML kimenet."""
         ...
@@ -293,6 +304,42 @@ Válaszolj KIZÁRÓLAG valid JSON tömbben (string-ek listája):
         result = json.loads(raw.strip())
         return result if isinstance(result, list) else []
 
+    def analyze_case(
+        self,
+        form_data: dict,
+        qa: dict,
+        extra: str,
+        template_type: str,
+    ) -> str:
+        """Jogi előelemzés: fogyasztói státusz, alkalmazandó §-ok, kulcstények.
+        Rövid szöveges összefoglaló, ami a generate_document kontextusa lesz."""
+        prompt = f"""Te egy tapasztalt jogi szakértő vagy. Elemezd az alábbi ügyadatokat és
+adj egy rövid (max. 10 mondat) jogi előelemzést, ami segíti a dokumentumszövegezést.
+
+Dokumentum típusa: {template_type}
+
+Felek adatai és kitöltött mezők:
+{json.dumps(form_data, ensure_ascii=False, indent=2)}
+
+Kérdés-válasz adatok:
+{json.dumps(qa, ensure_ascii=False, indent=2)}
+
+Extra kontextus: {extra[:1000]}
+
+Az elemzés tartalmazza:
+1. FOGYASZTÓI STÁTUSZ: Fogyasztói szerz.-e (Ptk. 8:1. § 3. pont)? Igen/Nem és indoklás.
+   (Fogyasztói = magánszemély, nem üzleti/szakmai célra. Ha "üzleti célra", "telephelyre",
+   "vállalkozás" szerepel → NEM fogyasztói!)
+2. KULCS TÉNYEK: A dokumentum szempontjából legfontosabb 3-5 tény, pontos számadatokkal.
+3. ALKALMAZANDÓ §-OK: Csak a tényállásra valóban illő jogszabályhelyek (törvény évszámával).
+   (Kjnp. = 2008. évi XLV. törvény; Ptk. = 2013. évi V. törvény)
+4. DOKUMENTUM CÉLJA: Egy mondatban, mit kér/jelent be ez az irat.
+
+Válaszolj tömören, strukturáltan, magyarul."""
+
+        response = self._generate(prompt)
+        return response.text.strip()
+
     # ---------------------------------------------------------------------------
     # Sablon-típusonkénti rövid jogi keret.
     # Elvek: max ~30 sor, csak a BODY szövegéhez szükséges §§, template-specifikus szabályok.
@@ -327,7 +374,7 @@ II. JOGI ÉRVELÉS – két sorszámozott alfejezet:
   -> TILOS: Ptk. 6:162. § – az a hiba közléséről szól, nem a vélelemről
 "2. Az előzetes bizonyítás szükségessége – bizonyítási veszélyhelyzet"
   -> Kjnp. 17. § (1) b) pont – előzetes bizonyítás jogi érdek alapján
-  -> A Pp. előzetes bizonyításra vonatkozó rendelkezései alapján (§-szám nélkül)
+  -> TILOS: Pp.-re hivatkozni az előzetes bizonyítás jogalapjaként – ez közjegyző előtti eljárás, a Kjnp. az egyedüli alap
   -> Alkalmazd konkrétan: a tanú BNO kódja, stádiuma, prognózisa miért indokolja a sürgősséget
 
 III. KÉRELEM – sorszámozott pontok (CSAK az érdemi kérések, 1-4):
@@ -360,13 +407,15 @@ II. JOGI ÉRVELÉS – két alfejezet:
 "1. A kellékszavatossági igény megalapozottsága"
   -> Ptk. 6:157. § (1) – hibás teljesítés fogalma
   -> Ptk. 6:159. § (1) – kellékszavatossági jogok
-  -> HA fogyasztói szerz.: Ptk. 6:158. § (1) – vélelem a hiba teljesítéskori fennállásáról
-  -> HA NEM fogyasztói: a kérelmezőnek kell bizonyítania a hiba fennálltát az átadáskor ->
-     ezért KÜLÖNÖSEN szükséges a független szakértői vélemény
-  -> TILOS: Ptk. 6:162. §
+  -> DÖNTŐ KÉRDÉS: fogyasztói vagy nem fogyasztói szerz.?
+     Fogyasztói (Ptk. 8:1. § 3. pont) = csak magánszemély, nem üzleti/szakmai célra veszi
+     Ha a QA-válaszokban "üzleti célra", "vállalkozás", "telephelyen" szerepel → NEM fogyasztói!
+  -> HA fogyasztói: Ptk. 6:158. § (1) – vélelem (1 évig)
+  -> HA NEM fogyasztói: kérelmezőnek kell bizonyítani → ezért különösen szükséges a szakértő
+  -> TILOS: Ptk. 6:162. § (az a hiba közléséről szól, nem a vélelemről)
 "2. Az előzetes bizonyítás szükségessége"
   -> Kjnp. 17. § (1) b) – jogi érdek: szakértői lelet nélkül a bizonyítás nehezített/lehetetlen
-  -> A Pp. előzetes bizonyításra vonatkozó rendelkezései alapján (§-szám nélkül)
+  -> TILOS: Pp.-re hivatkozni az előzetes bizonyítás jogalapjaként – a Kjnp. az egyedüli alap
 
 III. KÉRELEM – sorszámozott pontok (CSAK érdemi kérések, kötelező nyilatkozatok nélkül):
 1. Szakértő kirendelése, szakterület pontos megjelölésével (Kjnp. 17. § (1) b) alapján)
@@ -377,6 +426,8 @@ III. KÉRELEM – sorszámozott pontok (CSAK érdemi kérések, kötelező nyila
 
         "kozjegyzo_kizarasa": """
 DOKUMENTUM: Közjegyző kizárása iránti kérelem (Kjnp. 8. § alapján)
+MEGSZÓLÍTÁS: "Kérem a Tisztelt Közjegyzőt, hogy..." – NE írj "Tisztelt Járásbíróság"-ot!
+A kérelmet a KÖZJEGYZŐ RÉSZÉRE kell benyújtani (ő terjeszti fel a bírósághoz).
 
 NYILATKOZÓ AZONOSÍTÁSA – TÉNYÁLLÁS ELSŐ BEKEZDÉSEKÉNT KÖTELEZŐ:
 "[kerelmezo_nev] (született: [kerelmezo_szuletes], anyja neve: [kerelmezo_anya],
@@ -392,7 +443,7 @@ I. TÉNYÁLLÁS:
 
 II. JOGI ÉRVELÉS:
 -> Kjnp. 8. § – a kizárás anyagi jogi feltételei
--> Kjtv. 21. § (2) – a konkrét kizárási ok törvényi felsorolása (alkalmazandó pontra hivatkozva)
+-> Kjtv. 21. § (2) – a konkrét kizárási ok törvényi felsorolása (KÖTELEZŐ: (2) bekezdés, NEM (1)!)
 -> A döntő szerv: törvényszék – TILOS: kamara elnöke, felügyeleti hatóság vagy bármi más
 -> Alkalmazd: melyik konkrét kizárási ok áll fenn, miért teszi elfogulttá a közjegyzőt
 
@@ -400,6 +451,10 @@ III. KÉRELEM:
 1. A közjegyző kizárásának megállapítása (Kjnp. 8. § alapján)
 2. Az ügy áttétele másik közjegyzőhöz az eljárás folytatása végett
 3. Az eljárás felfüggesztése a kizárási kérelemről szóló döntésig
+
+MELLÉKLETEK (kötelező felsorolni a kérelem után):
+F/1. Ügyszám igazolás / korábbi közjegyzői végzés
+F/2. A kizárási okot igazoló okirat (pl. közvetítői eljárás iratai, mediációs ügyszám)
 """,
 
         "elozetes_biz_ellenfel_akadaly": """
@@ -496,14 +551,18 @@ I. TÉNYÁLLÁS:
 4. A vizsgálandó tárgy/jármű/ingatlan adatai szó szerint
 
 II. JOGI ÉRVELÉS:
--> Kjnp. 17. § – szakértői bizonyítás közjegyzői eljárásban
--> A Pp. előzetes bizonyításra vonatkozó rendelkezései (§-szám nélkül)
+-> Kjnp. 17. § (1) – a közjegyző szakértőt rendelhet ki, ha az előzetes bizonyításhoz szükséges
+-> Kjnp. 17. § (3) – a szakértő vizsgálatára, a felek értesítésére és a vizsgálat lefolytatására vonatkozó eljárási szabályok
+-> Kjnp. 21. § – az előzetes bizonyítási eljárásban felmerült költségek viselése (kérelmező előlegezi)
+-> TILOS: Pp.-re hivatkozni az előzetes bizonyítás jogalapjaként – a Kjnp. az egyedüli alap
 -> Miért nem dönthető el a vitás kérdés szakértő nélkül, a szakértői kérdés relevanciája
+-> Alkalmazd a konkrét tényekre: "Mivel [tény], ezért Kjnp. 17. § (1) alapján szakértő kirendelése szükséges"
 
 III. KÉRELEM – sorszámozott pontok (kötelező nyilatkozatok nélkül):
 1. Szakértő kirendelése, szakterület pontos megjelölése
 2. Vizsgálati feltételek, helyszín, tárgy, hozzáférés biztosítása
-3. Konkrét szakértői kérdések (min. 3)
+3. Konkrét szakértői kérdések (min. 3) – KIZÁRÓLAG a tényállásban rögzített tényekre vonatkoznak!
+   NE találj ki mért értéket (olajfogyás, szennyeződés stb.), ha a bemenetben nem szerepel.
 4. Díjfelhívás kézbesítési kérelme
 """,
 
@@ -663,8 +722,15 @@ KITÖLTÖTT ADATOK:
    "III. KÉRELEM" fejezetcímeket. Ha te is beírod, kétszer szerepel – ez súlyos hiba.
 3. Számformázás: szóközös ezres tagolás (410 000 Ft), gondolatjel tartományoknál (410 000–530 000 Ft)
 4. Csak a bemenetben szereplő tényeket használd – ne találj ki adatot, ne következtess
-5. A kötelező jogi nyilatkozatok (Kjnp. 4. §, 12. §, párhuzamos eljárás kizárása)
-   automatikusan kerülnek a dokumentumba – NE szerepeljenek a generált szövegben
+5. A kötelező jogi nyilatkozatok (Kjnp. 4. §, 12. §, párhuzamos eljárás kizárása) és az
+   aláírásblokk automatikusan kerülnek a dokumentumba – NE szerepeljenek a generált szövegben.
+   NE írj aláírást, dátumot, "Kelt:", "Tisztelettel:" záróformát – ezeket a rendszer adja hozzá.
+6. Törvény rövidítések: Kjnp. = "a közjegyzői nemperes eljárásokról szóló 2008. évi XLV. törvény".
+   NE hivatkozz "1991. évi XLI. törvény"-re Kjnp.-ként – az a Kjtv. (közjegyzőkről szóló tv.)
+7. JOGI ÉRVELÉS STÍLUSA: NE idézd szó szerint a jogszabályt.
+   Minden §-t alkalmazz a konkrét tényállásra: "Mivel [tény], ezért [§] alapján [következmény]."
+   Rossz: "A Ptk. 6:157. § szerint hibásan teljesít, aki..."
+   Jó: "A kérelmezett hibásan teljesített, mert az átadáskor fennálló fékrendszer-hiba nem felelt meg a Ptk. 6:157. § szerinti minőségi követelményeknek."
 
 HTML STRUKTÚRA – pontosan ezek az id-k kellenek, más nem működik:
 <div id="tenyallas">...</div>
@@ -681,7 +747,17 @@ Válaszolj CSAK a HTML tartalommal, markdown vagy kódblokk nélkül."""
             if content.startswith("html"):
                 content = content[4:]
             content = content.rsplit("```", 1)[0]
-        return content.strip()
+        content = content.strip()
+        # Ha az LLM teljes HTML dokumentumot generált, csak a body tartalmát tartjuk meg
+        import re as _re
+        body_match = _re.search(r'<body[^>]*>(.*?)</body>', content, _re.DOTALL | _re.IGNORECASE)
+        if body_match:
+            content = body_match.group(1).strip()
+        else:
+            content = _re.sub(r'^<!DOCTYPE[^>]*>', '', content, flags=_re.IGNORECASE).strip()
+            content = _re.sub(r'^<html[^>]*>', '', content, flags=_re.IGNORECASE).strip()
+            content = _re.sub(r'</html>\s*$', '', content, flags=_re.IGNORECASE).strip()
+        return content
 
     def validate_document(self, doc_html: str, required_elements: list[str]) -> list[str]:
         if not required_elements:

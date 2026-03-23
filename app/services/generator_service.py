@@ -46,6 +46,14 @@ _DECL_KERELMEZETT = (
     " folyamatban.</em></p>"
 )
 
+# Törvényes akadályt bejelentő nyilatkozatnál a "nincs párhuzamos eljárás" kizárása TILOS –
+# az irat célja épp az ellenkező tény bejelentése.
+_DECL_KERELMEZETT_AKADALY = (
+    "<p>&nbsp;</p>"
+    "<p><em>Nyilatkozatomat jogi képviselő nélkül teszem meg; a Kjnp. 12. § (1) bekezdése"
+    " szerint az eljárásban a jogi képviselet nem kötelező.</em></p>"
+)
+
 _DECL_TANU = (
     "<p>&nbsp;</p>"
     "<p><em>Nyilatkozatomat jogi képviselő nélkül teszem meg; a Kjnp. 12. § (1) bekezdése"
@@ -58,6 +66,8 @@ def _build_mandatory_declarations(template_type: str) -> str:
     if role == "kerelmezo":
         return _DECL_KERELMEZO
     if role == "kerelmezett":
+        if template_type == "elozetes_biz_ellenfel_akadaly":
+            return _DECL_KERELMEZETT_AKADALY
         return _DECL_KERELMEZETT
     if role == "tanu":
         return _DECL_TANU
@@ -108,6 +118,44 @@ def _auto_fix_html(html: str) -> str:
     )
     html = re.sub(
         r'<p[^>]*>.*?párhuzamos.*?eljárás.*?nincs.*?</p>\s*',
+        '',
+        html,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    # Fix 4: LLM által generált jogi képviselet nyilatkozatok eltávolítása
+    # (a beégetett mandatory declaration tartalmazza)
+    html = re.sub(
+        r'<p[^>]*>.*?jogi\s+képvisel[oő]\s+nélkül.*?teszem.*?</p>\s*',
+        '',
+        html,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    html = re.sub(
+        r'<p[^>]*>.*?jogi\s+képvisel[oő]\s+nélkül.*?terjesztem.*?</p>\s*',
+        '',
+        html,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+
+    # Fix 5: Kjnp. téves azonosítása (LLM hallucinál "1991. évi XLI. törvény" előtagot)
+    # Helyes: "a közjegyzői nemperes eljárásokról szóló 2008. évi XLV. törvény (Kjnp.)"
+    html = re.sub(
+        r'[Aa]\s+közjegyző[kő]ről\s+szóló\s+1991\.\s*évi\s+XLI\.\s+törvény\s+\S+\s+\S+\s+(2008\.\s*évi\s+XLV\.\s+törvény)',
+        r'a közjegyzői nemperes eljárásokról szóló \1',
+        html,
+        flags=re.IGNORECASE,
+    )
+
+    # Fix 6: LLM által generált aláírásblokk eltávolítása (deterministikusan adjuk hozzá)
+    # Minta: <p>Kelt: Budapest, 2024. február 15.</p> majd Tisztelettel + névblokk
+    html = re.sub(
+        r'<p[^>]*>\s*Kelt[:\s][^<]{3,100}</p>(\s*<p[^>]*>[^<]{0,200}</p>){0,3}',
+        '',
+        html,
+        flags=re.IGNORECASE,
+    )
+    html = re.sub(
+        r'<p[^>]*>\s*Tisztelettel[^<]{0,30}</p>(\s*<p[^>]*>(?:(?!</div>).){0,200}</p>){1,3}',
         '',
         html,
         flags=re.DOTALL | re.IGNORECASE,
@@ -235,7 +283,7 @@ def run_generation(gen_id: int, db: Session) -> None:
 
         logger.info(f"Generálás indul: gen_id={gen_id}, template={template_type}")
 
-        # 1. Dokumentum generálás (közvetlen, analyze_case nélkül)
+        # 1. Dokumentum generálás
         extra_combined = "\n".join(filter(None, [case_summary, extra_context, prelim_answers]))
         document_html = llm.generate_document(
             form_data=form_data,
@@ -246,10 +294,10 @@ def run_generation(gen_id: int, db: Session) -> None:
             questions=questions_list,
         )
 
-        # 2. Auto-fix (strukturális javítások)
+        # 3. Auto-fix (strukturális javítások)
         document_html = _auto_fix_html(document_html)
 
-        # 3. Determinisztikus blokkok hozzáfűzése
+        # 4. Determinisztikus blokkok hozzáfűzése
         header_html = _build_header_html(form_data)
         mandatory_html = _build_mandatory_declarations(template_type)
         sig_html = _build_signature_html(form_data, template_type)
